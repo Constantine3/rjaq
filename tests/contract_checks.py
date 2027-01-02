@@ -219,6 +219,28 @@ class Inventory(unittest.TestCase):
 
 
 class CoverageChange(unittest.TestCase):
+    def test_intentional_retirement_requires_complete_removal(self):
+        import retention
+        worker = retention.RETIRED[0]
+        files = {name: b"" for name in worker.modules}
+        files["src/main.rt"] = b"mod parallel; mod json; mod planner; fn keep() ensures x { true } {}"
+        files["src/parallel.rt"] = b"mod tests; mod worker; mod query; mod dispatch; fn worker() ensures ok { true } {}"
+        files["src/json.rt"] = b"mod ranges;"
+        files["src/json/ranges.rt"] = b"mod tests;"
+        files["src/planner.rt"] = b"mod records; mod tests;"
+        files["src/planner/tests.rt"] = b"mod records; mod worker;"
+        after = {"src/main.rt": b"fn keep() ensures x { true } {}"}
+        delta.production_delta(files, after)
+        with self.assertRaisesRegex(ValueError, "coverage decreased"):
+            delta.production_delta(files, {"src/main.rt": b"fn keep() {}"})
+        old = dict(path="src/tests.rt", test="json_range_preserves_raw_separators_and_ambiguous_numbers",
+                   after=None, kind="loss")
+        for candidate in (dict(after, **{"src/parallel.rt": b""}), after):
+            findings = [old.copy(), dict(old, test="unrelated"), dict(old, after="changed")]
+            retention.label_retirements(findings, files, candidate)
+            self.assertEqual([r["kind"] for r in findings],
+                             ["retired" if candidate == after else "loss", "loss", "loss"])
+
     def test_exact_fraction_and_empty_inventory(self):
         def ratio(marked, all_functions):
             return dict(with_ensures=marked, functions=all_functions)

@@ -1,6 +1,7 @@
 """Replay a reviewed queue and compare committed Rattle tests and pending notes."""
 
 from contextlib import chdir, contextmanager
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,44 @@ import native_loss
 ROOT = Path(__file__).resolve().parents[1]
 NOTES = (changelog_loss.PAGE,)
 ERRORS = (OSError, ValueError, KeyError, IndexError, TypeError, RecursionError, subprocess.CalledProcessError)
+
+
+@dataclass(frozen=True)
+class Retirement:
+    name: str
+    modules: frozenset
+    functions: frozenset = frozenset()
+    tests: frozenset = frozenset()
+    rules: frozenset = frozenset()
+
+
+# A deletion is meaningful only across the transition that removes its
+# complete implementation. Never infer a retirement from a falling count.
+RETIRED = (
+    Retirement("JSON workers", frozenset({
+        "src/parallel.rt", "src/parallel/dispatch.rt", "src/parallel/query.rt",
+        "src/parallel/tests.rt", "src/parallel/worker.rt", "src/json/ranges.rt",
+        "src/json/ranges/tests.rt", "src/planner/records.rt",
+        "src/planner/tests/records.rt", "src/planner/tests/worker.rt",
+    }), functions=frozenset({("src/output.rt", "impl Printer::worker_safe")}),
+        tests=frozenset({
+            ("src/tests.rt", "json_range_fallback_matches_serial_output_and_diagnostics"),
+            ("src/tests.rt", "json_range_offsets_across_split_escapes_and_utf8"),
+            ("src/tests.rt", "json_range_preserves_raw_separators_and_ambiguous_numbers"),
+        }), rules=frozenset({"rjaq.parallel"})),
+)
+
+
+def retirements(before, after):
+    return [r for r in RETIRED if r.modules <= before.keys() and r.modules.isdisjoint(after)]
+
+
+def label_retirements(rows, before, after):
+    for retirement in retirements(before, after):
+        for row in rows:
+            if row["after"] is None and (row["path"] in retirement.modules or
+                                         (row["path"], row["test"]) in retirement.tests):
+                row.update(kind="retired", reason=retirement.name)
 
 
 def git(*args, repo=None):
@@ -169,6 +208,8 @@ def compare_pr(pr, base, sha, *, semantic=None):
                     # Validate links against the trusted documentation tree.
                     with chdir(ROOT):
                         rows = compare(snapshot, after)
+                    if not notes:
+                        label_retirements(rows, snapshot, after)
                     for row in rows:
                         print(f"{label} {name} {row['kind']} {json.dumps(row, ensure_ascii=False)}")
                     if not notes and any(row["kind"] == "loss" for row in rows):

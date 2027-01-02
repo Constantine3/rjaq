@@ -158,8 +158,12 @@ history into a temporary repository for this check. Missing history or a
 mismatch fails the check. A push to `main` uses the previous tip. A manual
 run uses the first parent.
 For example, 66/1109 and 66/1110 both display as 5.95%, but the latter
-is smaller. Adding clauses to one function still counts it once.
-Refreshing the declaration baseline cannot clear a decrease. Specify a
+is smaller. Adding clauses to one function still counts it once. For a complete
+feature removal, [the retirement list](../scripts/retention.py) enumerates deleted
+modules, individual declarations, tests and semantic rules. CI reports the original
+counts, excludes only that transition and compares the retained production code.
+Removing a test from any other feature or partially removing the modules still
+triggers review or failure. Refreshing the declaration baseline cannot clear a decrease. Specify a
 meaningful guarantee on a real caller path and test that a wrong result
 fails the proof. Compare a committed local merge with its first parent
 using two levels of history. Source-only checks still work without Git.
@@ -241,17 +245,6 @@ an aggregate in a later rewrite. Neither accepts a limit.
 check that rejected queries leave stdin unread. Static eligibility cannot
 predict peak RSS, available disk space or the result on arbitrary data.
 [Streaming tests](../tests/streaming.py) cover output, diagnostics and recovery.
-
-For the unreleased candidate, the [worker count contract](../src/parallel/dispatch.rt)
-proves that requests outside 2 through 8 or fewer than 2 available CPUs give
-zero workers. Otherwise it returns the smaller count. The proof assumes the
-supplied counts. Runtime checks can still select serial execution.
-The [coordinator](../src/parallel.rt) limits each worker to one outstanding
-batch of at most 64 records. It uses a 512 KiB input window and divides a
-separate 512 KiB reply budget among workers. Copies, parsed values, stacks
-and serial fallback can raise RSS above these budgets. [Native tests](../src/parallel/tests.rt)
-exercise delayed replies and ordered commit. The [CLI replay](../tests/jsonl_order.md)
-checks actual thread starts, failure handling and output order.
 
 ### Limits of the proofs
 

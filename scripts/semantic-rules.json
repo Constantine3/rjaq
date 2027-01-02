@@ -170,21 +170,6 @@
         "test": "planner::tests::reference::field_default_preserves_records",
         "counterexample": "rjaq.planner"
       }
-    },
-    {
-      "id": "rjaq.parallel",
-      "reference": "Refinement of §4, ordered workers",
-      "proof": {
-        "file": "src/parallel.rt",
-        "function": "take_oldest",
-        "clause": "order",
-        "model": {
-          "file": "proofs/Semantics.antt",
-          "name": "ordered"
-        },
-        "test": "parallel::tests::ordered_publication_stops_at_the_first_uncommitted_record",
-        "counterexample": "rjaq.parallel"
-      }
     }
   ]
 }

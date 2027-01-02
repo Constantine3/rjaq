@@ -36,13 +36,13 @@ contradicts a law, preserve the witness and investigate [upstream bugs](compatib
 Resolve the discrepancy before choosing a proof target. A negative control
 must distinguish a violation of the intended law.
 
-The 12/13 count describes bindings to the current model. On
+The 11/12 count describes bindings to the current model. On
 [`43548f8`](https://github.com/Constantine3/rjaq/commit/43548f8156a33e3f6aeb2f5c0246f36a741450a5),
-we ran the 133 rule and 30 printed-rule [examples](../tests/semantic_replay.py)
+we ran the 133 historical rule and 30 printed-rule [examples](../tests/jq/cases.jsonl)
 as common CLI queries with their input bytes and flags. Of these, 111 matched
 on all three channels, 24 differed only on stderr and 28 differed on stdout
 or exit status. A caught diagnostic can become output data. This comparison
-uses stdin, without the separate rjaq dispatch checks for files, plans or workers.
+uses stdin, without the separate rjaq dispatch checks for files or plans.
 In 27 of the 28 cases rjaq matched jaq on both stdout and exit status.
 The [remaining observation](../tests/jq/audit.json), `jq.catch/16`, caught a parse
 error whose text differed across all three interpreters.
@@ -109,7 +109,6 @@ can process the next value. Run `.n` with `-c` on `{"n":1}`, `42`, `{"n":3}`
 on separate lines. Both diagnose the middle value. Only jq emits `3` and
 exits 0. The 28 `probe.record/` checks include the eight isolated inputs
 and distinguish evaluation errors, invalid JSON, explicit halts and `-e`.
-Recheck the serial policy before using it to validate worker behavior.
 
 ## Choosing evidence
 
@@ -158,9 +157,10 @@ add no credit. The initial inventory and function contracts remain separate.
 
 ## Fixed rule inventory
 
-The [inventory](../scripts/semantic-rules.json) counts 10 language rules and 3 implementation
+The [inventory](../scripts/semantic-rules.json) counts 10 language rules and 2 implementation
 refinements. A refinement compares an execution strategy with the specified evaluation on
-its stated domain. The paper makes no claims about rjaq’s scheduler.
+its stated domain. The beta no longer includes worker dispatch. Its five historical
+queries remain in the pinned jq corpus as ordinary serial cases.
 
 | Rule | Observable obligation | Work |
 | --- | --- | --- |
@@ -176,12 +176,11 @@ its stated domain. The paper makes no claims about rjaq’s scheduler.
 | `jq.catch` | Preserve the successful prefix and distinguish evaluation errors from control transfers. | [#827](https://github.com/Constantine3/rjaq/issues/827) |
 | `rjaq.stream` | Track reads and applications. The current first-failure policy differs from jq. | [#822](https://github.com/Constantine3/rjaq/issues/822) |
 | `rjaq.planner` | Prove eligibility and equivalence of the selected fast path. | [#823](https://github.com/Constantine3/rjaq/issues/823) |
-| `rjaq.parallel` | Preserve ordered commits and resume exactly once after fallback. | [#824](https://github.com/Constantine3/rjaq/issues/824) |
 
 The [reference definitions](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/ujq/defs.jq)
 derive `empty`, `select` and `map`. rjaq has direct evaluator cases and optimized calls.
 An implementation of an update can visit values in a different order from a path collector.
-A proof for ordinary evaluation gives no credit for updates, a planner shortcut or a worker.
+A proof for ordinary evaluation gives no credit for updates or planner shortcuts.
 
 ## Static scope before input
 
@@ -217,10 +216,10 @@ on 10 functions, including 5 new helpers. It adds no rule credit.
 The production proofs cover `.`, `empty`, ordered concatenation, pipes, `map` on finite arrays,
 branching replay of finite `reduce`, updates at fixed nonnegative array indices,
 terminating nullary self-calls in tail position and ordinary `try … catch`.
-The execution proofs cover serial evaluation on finite JSON input, single-field projection
-with a constant default and ordered worker publication with serial fallback.
+The execution proofs cover serial evaluation on finite JSON input and single-field projection
+with a constant default.
 
-Proof coverage of the model is 12/13 (92.31%). The [AnTT model](../proofs/Semantics.antt) defines finite JSON trees
+Proof coverage of the model is 11/12 (91.67%). The [AnTT model](../proofs/Semantics.antt) defines finite JSON trees
 with abstract numbers and strings, ordered fields, a stack of bindings and ordered results. It assumes unique keys.
 The two leaf rules work for any payload. This includes a borrowed value with nested data.
 No proof of parsing, numeric precision or the semantics of rjaq’s binary extensions follows.
@@ -307,7 +306,7 @@ their operand streams. [Source checks](../tests/semantic_coverage_checks.py) pin
 [CLI regressions](../tests/flags.py) and native tests check concrete payloads that can share
 a model tag. Losing a hit or substituting the bound value for the original input must compile
 and fail the corresponding clause. This adds two production contracts outside the initial
-13 rules. Imports, host variables, patterns beyond a single name, filter arguments, recursive
+12 rules. Imports, host variables, patterns beyond a single name, filter arguments, recursive
 execution, folds and updates remain separate.
 
 ## Extracting a computed index
@@ -358,7 +357,7 @@ prints errors on stdout and exits 1. rjaq sends these errors to stderr and exits
 The shared jaq parser limits this comparison to evaluation.
 
 This adds one Lemma 3.2 context. One of the two new functions adds one postcondition.
-The initial 13 rules and Tables 5–7 keep their counts. The claim excludes effectful
+The 12 rules and Tables 5–7 keep their counts. The claim excludes effectful
 sources, optional access, ranges, longer paths, updates and planner shortcuts.
 
 ## Constructing values
@@ -388,7 +387,7 @@ Lookup, map equality and serialization remain outside the proof.
 
 Six additional [controls](../tests/semantic_mutations.py) omit a result, keep only the last value,
 publish a partial array, reverse a pair, coerce a large integer key to text or keep a stale value.
-Each must compile and fail its own obligation. They leave the 13-rule inventory unchanged.
+Each must compile and fail its own obligation. They leave the 12-rule inventory unchanged.
 
 ## Unfolding a lexical self-call
 
@@ -616,39 +615,6 @@ parsing, formatting, external effects, unhandled jumps, explicit halts and nonte
 [Planner eligibility](https://github.com/Constantine3/rjaq/issues/823) is a separate obligation.
 The serial theorem assumes that the reader starts at the first uncommitted record.
 
-## Ordered publication and fallback
-
-For [`rjaq.parallel`](https://github.com/Constantine3/rjaq/issues/824), consider one finite regular
-JSON Lines file accepted by [public dispatch](../src/parallel/dispatch.rt). Assume ordered framing,
-representable counters, a valid retained window and faithful mailboxes. Each successful worker record
-must match serial evaluation with zero or one result, including the encoded bytes and internal status.
-We assume successful writes and flushes. The proof excludes parsing, encoding, thread progress,
-kernel I/O and the implementation of synchronization.
-
-In the [coordinator](../src/parallel.rt), `reserve_slot` appends a batch. The `order` clause of
-`take_oldest` removes only the front slot from the live sequence. The coordinator waits for it
-before calling `drain`. Each successful write precedes the numbered release. An empty result
-releases its row and preserves the prior status. On an incomplete reply, `retire` clears the
-speculative tail. A framing stop can still drain earlier complete replies.
-
-The [range contracts](../src/json/ranges.rt) advance the retained head by the difference of
-successive committed byte ends, including intervening separators. Buffered reads precede a
-pending transport error. `into_serial` restores that window, line and byte position. After the
-workers join, `finish` passes ownership once to the serial continuation on fallback.
-In the [proof](../proofs/Lib.antt), `parallel-handoff` derives the reader cut from one local
-framing step per release. It uses `fresh-suffix` and `serial-resume` to preserve the last status
-on success and any output before the first failure. With unchanged callback states,
-`short-handoff` checks an empty suffix and a suffix emitting once before error 37 beats error 53.
-That partial failing visit is a serial model instance. Public worker queries exclude expansion.
-
-The [native regression](../src/parallel/tests.rt) holds the first worker until the next one fails.
-The [CLI replay](../tests/semantic_replay.py) compares `--threads 1` and `--threads 2` on each file.
-It checks 1 and 3 live tasks in Linux procfs before draining a 4096-byte pipe. The 2110 prefix rows
-produce 4220 bytes, keeping the coordinator and workers alive. Cases include a silent tail,
-competing errors, invalid input, reply exhaustion and input-window exhaustion. Full verification
-requires at least 2 available CPUs, worker startup and unlimited address-space and data limits.
-Offline checks need none of these host conditions.
-
 ## Projecting one field with a default
 
 `rjaq.planner` covers one existing [planner](../src/planner.rt) and [execution](../src/main.rt) path.
@@ -668,8 +634,7 @@ In the [proof](../proofs/Lib.antt), `path-refines` relates serial reads and visi
 even when distinct records share a logical tag. Given equally positioned readers with the same
 read errors, record-local evaluation and successful writes, both executions preserve order, first
 failure, committed prefix and last-result status. In `path-failure` the prefix `true false` leaves
-last-result status 1 at the failed read. Parsing, fixed-path extraction, other shortcuts and
-parallel execution are outside the theorem.
+last-result status 1 at the failed read. Parsing, fixed-path extraction and other shortcuts are outside the theorem.
 
 The [native control](../src/planner/tests/reference.rt) forces whole records on the same program.
 [CLI replays](../tests/semantic_replay.py) confirm both plans with `--explain` and check bytes,
@@ -693,8 +658,8 @@ python3 tests/semantic_replay.py ./bazel-bin/rjaq
 
 `checks` reports candidates. It compares the actual test merge with its base and each independent
 queue member, or a push with its first parent. Review any changes to the inventory.
-Keep existing IDs, source references, guarantees, bindings, counterexamples and the coverage floor.
-A new rule needs a precise scope, a reference and an issue before it joins the denominator.
+Keep IDs, source references, guarantees, bindings, counterexamples and the coverage floor
+for retained implementations. Pause new semantic proofs while fixing jq behavior.
 
 `core` checks both Rattle verdicts, native results and [real CLI examples](../tests/semantic_replay.py).
 [Negative controls](../tests/semantic_mutations.py) compile faulty variants in a temporary copy.

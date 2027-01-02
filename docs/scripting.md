@@ -502,24 +502,6 @@ python3 tests/upgrade.py --before "$previous" --after "$current" --agent-cli bot
 python3 tests/upgrade.py --before "$previous" --after "$current" --discovery both --case discovery --output replay
 ```
 
-For the [worker option](guide.md#request-workers-for-one-json-file), set `stable`
-to the verified 0.19.0 release and `candidate` to the unreleased build. Both
-print the same `--version`. Check the option count and membership directly.
-
-```sh
-for exe in "$stable" "$candidate"; do
-  "$exe" --capabilities | "$exe" -c '.options | [length, any(. == "--threads")]'
-done
-# [44,false]
-# [45,true]
-python3 tests/upgrade.py --before "$stable" --after "$candidate" \
-  --agent-cli both --discovery both --output worker-upgrade
-```
-
-Expect 22 passes and one `addition` for `--threads`, with no removals.
-Omit the option on older binaries. Discovery reports support for the option.
-Actual worker use depends on the input, filter and process limits.
-
 Pin `--discovery` independently of `--agent-cli`. Use `neither` for
 two legacy builds, `after` for the first inventory, `both` for two inventories
 and `before` to check for loss. A legacy build must give the known unknown-option

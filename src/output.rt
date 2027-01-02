@@ -204,15 +204,6 @@ ghost { from Rattle.core.specs.Traits.Cmp use text_eq };
 ghost { from Rattle.core.specs.Sequences.Slice use HasAt };
 
 impl Printer {
-    // Fixed-size formatting configuration for an owned worker copy. A custom
-    // palette may contain arbitrary environment strings.
-    #[total]
-    pub(crate) fn worker_safe(&self) -> bool
-        ensures bounded { result ≡ true ↔ length self.now.colors ≡ 0 × length self.now.indent ≤ 32 }
-    {
-        self.colors.is_empty() && self.indent.len() <= 32
-    }
-
     pub(crate) fn document<'a>(&self, path: &'a str) -> Option<(&'a str, Document)>
         ensures toml {
             self.now.format ≡ [ 116, 111, 109, 108 ] → result ≡ Some (path, types.output-Document.Toml)

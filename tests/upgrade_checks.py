@@ -133,16 +133,13 @@ assert not list(Path('.').iterdir())
         self.assertIn("current-inventory", probe_discovery(old, True, 2, current=True)[2])
         self.assertEqual(probe_discovery(current, True, 2, current=True)[2], [])
 
-    def test_threads_adds_to_the_previous_inventory(self):
-        previous = sorted([*discovery.BASE_OPTIONS, "--max-row-bytes"])
-        self.assertNotIn("--threads", previous)
-        old = self.inventory("stable", previous)
+    def test_retired_threads_remain_visible_in_historical_diffs(self):
+        self.assertNotIn("--threads", discovery.OPTIONS)
+        old = self.inventory("experimental", sorted([*discovery.OPTIONS, "--threads"]))
         current = self.inventory("candidate", discovery.OPTIONS)
-        row, replay = self.check(old, current, "discovery", 0, profile="both", delta=True)
-        self.assertEqual(row["outcome"], "addition")
-        self.assertEqual(replay["added"], ["--threads"])
-        self.assertEqual(replay["removed"], [])
-        self.assertIn("current-inventory", probe_discovery(old, True, 2, current=True)[2])
+        row, replay = self.check(old, current, "discovery", 1, profile="both")
+        self.assertIn("removed", row["after_errors"])
+        self.assertEqual(replay["removed"], ["--threads"])
         self.assertEqual(probe_discovery(current, True, 2, current=True)[2], [])
 
     def test_source_inventory_can_grow_without_changing_older_profiles(self):

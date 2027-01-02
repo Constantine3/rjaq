@@ -476,14 +476,14 @@ English table and copies the archived values to the Chinese tables. Run
 
 ## Requesting JSON workers
 
-On 2026-12-31 we ran the same candidate with and without [`--threads 4`](guide.md#request-workers-for-one-json-file)
+This experiment is historical. On 2026-12-31 we ran a development build with one and four execution threads
 on four logical CPUs. For 32,768 rows of one JSONL file, `.n` took 35.34 ms
 with workers and 52.01 ms by default. The first complete result took 3.22 ms
 with workers and 2.73 ms by default. Peak RSS rose from 2,684 to 3,204 KiB.
 Selecting one row in 32 took longer with workers, 32.40 ms versus 22.57 ms.
-These are medians of five runs after a warm-up. The default stays serial.
+These are medians of five runs after a warm-up. The worker feature has since been removed.
 
-See the [replay guide](../tests/jsonl_order.md) for the method and peer comparisons.
+For the original replay instructions run `git show 43548f8156a33e3f6aeb2f5c0246f36a741450a5:tests/jsonl_order.md` with the recorded builds.
 The [builds and fixtures](benchmarks/jsonl-threads/manifest.json) and [raw runs](benchmarks/jsonl-threads/samples.jsonl)
 cover 1, 2, 4 and 8 CPUs with files and pipes. Separate
 [dispatch checks](benchmarks/jsonl-threads/dispatch.json) count actual thread starts.
@@ -499,9 +499,8 @@ The first complete result took 2.25 ms instead of 1.80 ms. Peak RSS rose
 from 2.75 to 3.13 MiB. Sparse selection also took longer, from 20.58 to
 23.53 ms. These medians include startup. The public CLI in that build was serial.
 
-See “Internal JSONL workers” at the end of the [replay guide](../tests/jsonl_order.md)
-for the complete results, including both development builds and the
-stable release. Check the
+The historical test adapter and its replay scripts were retired with the implementation.
+The recorded inputs and outcomes remain available in the
 [builds and tool survey](benchmarks/jsonl-workers/evidence.json),
 [worker activity](benchmarks/jsonl-workers/controls.json),
 [compatibility probes](benchmarks/jsonl-workers/probes.jsonl) and

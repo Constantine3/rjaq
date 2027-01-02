@@ -4,8 +4,8 @@ English | [简体中文](README.zh-CN.md)
 
 **Keep the logs local. Give your agent just the answer.**
 
-rjaq is a JSON and JSONL command-line tool for AI agents. Your agent runtime can run [jq filters](docs/compatibility.md) locally
-to check token budgets, inspect MCP calls or pass a failed span ID to another agent.
+rjaq is a beta JSON and JSONL query tool for agents. Run [jq filters](docs/compatibility.md)
+locally, stream large logs with a small memory footprint and control what reaches the agent.
 
 We require [**100% jq feature and syntax compatibility**](docs/compatibility.md#jq-compatibility-policy).
 We track [upstream bugs](docs/compatibility.md#upstream-bugs) separately.
@@ -55,8 +55,6 @@ See the [installation guide](docs/guide.md) for verification, Homebrew trust pro
 ## Agent workflows
 
 Try the [sample logs](examples/ai/) from the repository root. The [guide](docs/guide.md#agent-traces-and-model-context-logs) covers live traces and matching results by call ID.
-
-The unreleased candidate adds [`--threads N`](docs/guide.md#request-workers-for-one-json-file) for one JSON or JSONL file. Processing stays serial by default.
 
 ### Did the retry work?
 

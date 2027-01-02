@@ -445,13 +445,6 @@ mod _ {K A F V : Type 0} (wanted : K) (matches : K → Bool)
   project-default accepted row mask =
       rw (retained-field wanted matches exact row mask, fallback-stable accepted row) refl
 
--- Ordered workers are a refinement of serial evaluation. A live slot is
--- observed only at the front. A failed or bounded reply leaves its first
--- unfinished input and every later speculation to one serial suffix.
-abbrev pub ordered : {A : Type 0} → (ℕ → List A) → List ℕ → List A → List A
-ordered batch [] suffix = suffix
-ordered batch (i ∷ rest) suffix = batch i ++ ordered batch rest suffix
-
 -- §5.3, Table 7. For a successful indexed update, a stream contributes
 -- its first value or no value. An absent index is outside this fragment.
 abbrev pub firstChoice : {A : Type 0} → List A → Option A

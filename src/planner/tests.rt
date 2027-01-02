@@ -1,8 +1,6 @@
 //! Inspect the decision separately from the values emitted by its executor.
-mod records;
 mod reference;
 mod view;
-mod worker;
 
 use super::{choose, FirstStage, Input, Limit, Mode, Plan, Reason};
 use crate::cli::Options;

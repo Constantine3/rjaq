@@ -801,11 +801,10 @@ class AgentCLI(unittest.TestCase):
             self.assertEqual(source.read(), data, args)
         return p
 
-    def test_threads_parse_before_reading_and_explain_only_on_request(self):
+    def test_retired_threads_fail_before_reading_or_planning(self):
         data = b'{"private":'
-        for args in (["--threads"], ["--threads=2"], ["-t", "2"],
-                     *[["--threads", n, "."] for n in (
-                         "", "0", "-1", "+2", "9", "1.0", "2e0", " 2", "2 ", "８", "18446744073709551616")]):
+        for args in (["--threads"], ["--threads=2"], ["-t", "2"], ["--threads", "1", "."],
+                     ["--threads", "8", "--explain", "."]):
             p = self.run_unread(["--json-errors", *args], data)
             self.assertEqual((p.returncode, p.stdout), (2, b""), args)
             self.assertEqual(json.loads(p.stderr)["category"], "usage", args)
@@ -816,96 +815,9 @@ class AgentCLI(unittest.TestCase):
             before = self.run_unread(args, data, cwd=tmp)
             self.assertEqual((before.returncode, before.stderr), (0, b""))
             self.assertNotIn("threads", json.loads(before.stdout))
-            for count in ["01", "2", "3", "4", "5", "6", "7", "8"]:
-                flags = ["--threads", count]
-                p = self.run_unread([*flags, *args], data, cwd=tmp)
-                self.assertEqual((p.returncode, p.stderr), (0, b""))
-                plan = json.loads(p.stdout)
-                threads = plan.pop("threads")
-                self.assertEqual(plan, json.loads(before.stdout))
-                self.assertEqual(threads["requested"], int(count))
-                limited = any(resource.getrlimit(cap)[0] != resource.RLIM_INFINITY
-                              for cap in (resource.RLIMIT_AS, resource.RLIMIT_DATA))
-                limit = 0 if limited else min(int(count), threads["cpu_limit"] or 0)
-                self.assertEqual(threads["max_workers"], limit if limit > 1 else 0)
-                self.assertEqual(threads["plan"], "conditional" if limit > 1 else "serial")
-                self.assertTrue(threads["reason"])
-                p = self.run_unread([*flags, "--check", ".n", "missing"], data, cwd=tmp)
-                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"", b""))
-
-        for args in ([".n"], ["-s", ".", "a"], [".n", "a", "b"], ["-e", ".n", "a"],
-                     ["input", "a"], ["--from", "csv", ".", "a"], ["-j", ".n", "a"]):
-            p = self.run_unread(["--threads", "8", "--explain", *args], data)
-            self.assertEqual((p.returncode, p.stderr), (0, b""), args)
-            plans = [json.loads(line)["threads"] for line in p.stdout.splitlines()]
-            self.assertEqual(len(plans), 2 if "b" in args else 1)
-            for t in plans:
-                self.assertEqual((t["plan"], t["max_workers"]), ("serial", 0))
-                self.assertTrue(t["reason"])
-
-    @unittest.skipUnless(sys.platform == "linux", "observe the CLI's worker threads on Linux")
-    def test_public_workers_preserve_order_and_error_prefix(self):
-        rows = b"".join(b'{"n":%d}\n' % n for n in range(8192))
-        expected = b"".join(b"%d\n" % n for n in range(8192))
-        unlimited = all(resource.getrlimit(cap)[0] == resource.RLIM_INFINITY
-                        for cap in (resource.RLIMIT_AS, resource.RLIMIT_DATA))
-        parallel = unlimited and len(os.sched_getaffinity(0)) >= 2
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "workers.jsonl"
-            args = ["--json-errors", "-Mc", ".n", path]
-            request = [self.program, "--threads", "2", *args]
-            for tail in (b"", b'{"n":9,"tail":[1,]}\n{"n":10}\n'):
-                path.write_bytes(rows + tail)
-                serial = run(self.program, args)
-                self.assertEqual(serial.returncode, 5 if tail else 0)
-                self.assertEqual(serial.stdout, expected)
-                if tail:
-                    error = json.loads(serial.stderr)
-                    self.assertEqual((error["code"], error["line"]), ("invalid_input", 8193))
-                else:
-                    self.assertEqual(serial.stderr, b"")
-
-                # Hold the first output in a pipe smaller than the valid prefix.
-                # The coordinator cannot finish and join the pool until we drain it.
-                with subprocess.Popen(request, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                      stderr=subprocess.PIPE, pipesize=4096) as proc:
-                    try:
-                        self.assertTrue(select.select([proc.stdout], [], [], 10)[0])
-                        if parallel:
-                            self.assertEqual(len(os.listdir(f"/proc/{proc.pid}/task")), 3)
-                        out, err = proc.communicate(timeout=15)
-                    finally:
-                        if proc.poll() is None:
-                            proc.kill()
-                    self.assertEqual((proc.returncode, out, err),
-                                     (serial.returncode, serial.stdout, serial.stderr))
-
-            # A closed reader must win over the malformed tail in the same file.
-            reader, writer = os.pipe()
-            os.close(reader)
-            with os.fdopen(writer, "wb") as sink:
-                p = subprocess.run(request, stdin=subprocess.DEVNULL, stdout=sink,
-                                   stderr=subprocess.PIPE, timeout=10)
-            self.assertEqual((p.returncode, p.stderr), (141, b""))
-
-    def test_threads_under_process_limits(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "threshold.jsonl"
-            path.write_bytes(b'{"n":3}\n' * 8192)
-            args = [self.program, "--threads", "4", "-c", ".n", path]
-            for cap in (resource.RLIMIT_AS, resource.RLIMIT_DATA):
-                def limit():
-                    soft, hard = resource.getrlimit(cap)
-                    size = 310 * 1024 * 1024
-                    resource.setrlimit(cap, (size if soft == resource.RLIM_INFINITY else min(soft, size), hard))
-
-                p = subprocess.run([*args, "--explain"], preexec_fn=limit, capture_output=True, timeout=10)
-                self.assertEqual((p.returncode, p.stderr), (0, b""))
-                threads = json.loads(p.stdout)["threads"]
-                self.assertEqual((threads["plan"], threads["max_workers"]), ("serial", 0))
-                p = subprocess.run(args, preexec_fn=limit, capture_output=True, timeout=10)
-                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"3\n" * 8192, b""))
-
+        inventory = self.run_unread(["--capabilities"], data)
+        self.assertEqual(inventory.returncode, 0)
+        self.assertNotIn("--threads", json.loads(inventory.stdout)["options"])
     def test_startup_under_process_limits(self):
         caps = (resource.RLIMIT_AS, resource.RLIMIT_DATA)
 
@@ -916,7 +828,7 @@ class AgentCLI(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "threshold.jsonl"
             path.write_bytes(b'{"n":3}\n' * 8192)
-            request = ["--threads", "2", "-Mc", ".n", path]
+            request = ["-Mc", ".n", path]
             # Inherit the control limits (normally unlimited). Lower only one
             # soft limit per child, never relaxing a tighter limit from the host.
             cases = [(None, None)] + [(cap, mib) for cap in caps for mib in (256, 280, 310)]
@@ -947,25 +859,22 @@ class AgentCLI(unittest.TestCase):
                     if cap is not None:
                         status, stdout, stderr = invoke(["--explain", *request])
                         self.assertEqual((status, stderr), (0, b""))
-                        threads = json.loads(stdout)["threads"]
-                        self.assertEqual((threads["requested"], threads["plan"], threads["max_workers"]),
-                                         (2, "serial", 0))
+                        self.assertNotIn("threads", json.loads(stdout))
                     self.assertEqual(invoke(request), (0, b"3\n" * 8192, b""))
         self.assertEqual(limits(), before)
 
-    def test_threads_keep_join_and_json_order_independent(self):
+    def test_join_and_json_order_are_independent(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "tiny.jsonl"
             path.write_bytes('{"n":"a"}\n{"n":0}\n{"n":"雪"}\n'.encode())
-            for flags in ([], ["--threads", "1"], ["--threads", "8"]):
-                for args, want in [
-                    (["--to", "json", "-j"], '"a"0"雪"'),
-                    (["-j", "--to", "json"], '"a"0"雪"'),
-                    (["--to", "json"], '"a"\n0\n"雪"\n'),
-                    (["-j"], "a0雪"),
-                ]:
-                    p = run(self.program, [*flags, *args, ".n", path])
-                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, want.encode(), b""), (args, flags))
+            for args, want in [
+                (["--to", "json", "-j"], '"a"0"雪"'),
+                (["-j", "--to", "json"], '"a"0"雪"'),
+                (["--to", "json"], '"a"\n0\n"雪"\n'),
+                (["-j"], "a0雪"),
+            ]:
+                p = run(self.program, [*args, ".n", path])
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, want.encode(), b""), args)
 
     def test_row_limit_preflight_and_discovery(self):
         for args in (["--max-row-bytes"], ["--max-row-bytes", "5", "--run-tests"],
@@ -1122,7 +1031,7 @@ class AgentCLI(unittest.TestCase):
             "--from-file": ["query.jq"], "--indent": ["2"], "--library-path": ["."],
             "--max-group-bytes": ["4096"], "--max-groups": ["2"], "--output": ["out.json"],
             "--rawfile": ["x", "raw"], "--slurpfile": ["x", "rows"], "--spill-dir": ["."],
-            "--max-row-bytes": ["5"], "--threads": ["2"], "--to": ["json"],
+            "--max-row-bytes": ["5"], "--to": ["json"],
         }
         version = run(self.program, ["--version"]).stdout
         for short, long in flags:

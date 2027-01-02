@@ -208,12 +208,6 @@ src/json/events/sequence.rt	impl < S : Source > Reader < S >::begin_sequence	0	2
 src/json/events/sequence.rt	impl < S : Source > Reader < S >::sequence	0	1	1	dca8ccbb9bdcd2b3ce256c9212c34a5eed538509a3399c828ef1abd4f887c20f
 src/json/events/sequence.rt	impl < S : Source > Reader < S >::whole_record	0	1	1	55ea06fa9aecee550539ebe274abbd4b113acb4bae3b93da264e12b07305541c
 src/json/events/sequence.rt	terminator	0	5	1	e1f31f931f003146b13d2524f75d5cdecb6711b8dd2e57c196c27382470705a6
-src/json/ranges.rt	has_slot	0	1	1	f067f536c0cea77066da2c4834bb3db9b0c2aefb20620059aa9d2eab03c586d1
-src/json/ranges.rt	impl < R : Read + Drop > JsonRanges < R >::commit	0	5	0	01879dac0f72459c4ade7d181b50fc4fd02988be36b315c27b8e112ee87ebe6a
-src/json/ranges.rt	impl < R : Read + Drop > JsonRanges < R >::into_serial	0	2	0	3618bd55d5f3a25144c15b00f447ec270cd7606f8d7bc86d1cca2dc8445d620e
-src/json/ranges.rt	impl < R : Read + Drop > JsonRanges < R >::new	0	1	0	200d193a3ed4fec54d44402771b4625d379485518d26b8383897dff8b2895f91
-src/json/ranges.rt	impl < R : Read + Drop > JsonRanges < R >::next	0	3	0	1632e433c6f42c80ee485eda7f2564daff6980418ad459316e200e7808295d4b
-src/json/ranges.rt	retained	0	3	1	20d55836c9f697b47a4ff73f8684301d5670d773bbdf932c6a1554bf21e2b010
 src/main.rt	command_status	0	2	1	2b3881e6a15d2bd2ff0eae422022970b661b169ce332680595bfda25c3a3af2c
 src/main.rt	file_error	0	9	0	160b722d1132e9d3b97afd359e95306cafc04fd8c9091e0f6480330ba63f2074
 src/main.rt	file_exit_status	0	2	1	fd2ae99e58463cc77931bd0ab29c2756194e302f01a5770c12951074689fc3d3
@@ -232,24 +226,12 @@ src/output.rt	impl Printer::colored	0	1	1	19e6a9620dedb5797100f2467714228832cc05
 src/output.rt	impl Printer::document	0	3	0	4dbb6ed8bffcf74caf8a9771429ad3f8028b1982ea74aa882ac747dfc39f5f7c
 src/output.rt	impl Printer::start_style	0	4	0	394b358d2ec1bdeceffb82253df8fa92090816514a6f7b6dfdb4c9e550f7eae9
 src/output.rt	impl Printer::token	0	3	0	3a9e612fbd20bcbdc01ac2fc309f3020549e5575679d4b4c5a26d17ba3523dc1
-src/output.rt	impl Printer::worker_safe	0	1	1	1b3a8159a945cf1d48143c2b2ddd48f060738a0683b4b338816e126a05dd134f
 src/output.rt	impl RecordError::message	0	2	0	7c4e904b1f12204b7ae33c547f6e2406e3bf37bc93ca90dd2e6187c502caa2be
 src/output.rt	nested	0	1	0	f1d0eb2d844a128943259e6bde5c9ee45639739262eb92855fd797456b9c998d
 src/output.rt	yaml_escape	0	1	1	1c8453fa63149409c65e4c0adef35b8715086f8d9bc1ce5279aaa892ddeb0446
 src/output.rt	yaml_explicit_key	0	1	0	b43d1f6ba131a5379092a1f8da90705a6d2fa8ecfc4b647fb5a3d4d4c5041d88
 src/output.rt	yaml_plain	0	3	0	a9bd6d814192d218f593ccd025d70f48d006b24341a5beae387e567bfe03adcc
 src/output/stage.rt	impl Stage::sorted	0	1	1	74d69fb7557b5b3b1a6c7ef82a5722f9ac9899d540ea2a5ff8d2fd5c8c0095bc
-src/parallel.rt	advance	0	3	1	144c7bfbb21e9de5cb5f6c0ad90b2f5e9ec20c49b7c7deea6d01c5da0ebc21b2
-src/parallel.rt	drain	0	1	0	d30a2c148e392f55ad1db12cd8696570a1ca0bbc4e5da0232f139984d658f3ae
-src/parallel.rt	finish	0	2	0	366779c4f499bf1f51024fe7f7c27f9e79afc0b3f15a838b9f4f945f825139ad
-src/parallel.rt	impl Request::bounded	0	4	1	d88fb3da6cbdeddaa158b5816b4bbd0cefa00f974cb598ac3497ef01aa269e4a
-src/parallel.rt	impl Request::new	0	3	0	1e592acbd51c72bdf37791ecb80db316f77f412a827490f3f636b6b3a8670d4a
-src/parallel.rt	reserve_slot	1	1	0	f77c96ef94f2d76deb28ed4ac23b8ad09999d3bf6e87fa62d1692180af8b5e4b
-src/parallel.rt	retire	0	3	0	1acb020749fe0ee42aab6b8a2fbf862fd7a903f99187cff7dc15e3864a1af9f8
-src/parallel.rt	take_oldest	1	1	0	68fbc60f5af75d20ad57d22069c52b3ba3b233daa7db539feb25b757709d5334
-src/parallel.rt	usable	0	1	1	bf05c138740a16f31f050b8958806b2cc0c531c5e35c8964aea992b5e6235623
-src/parallel/dispatch.rt	workers	0	4	1	34ec6539caa1402d571c6be9eb444912a01ee5e3ad02603ac88b708c3a04e107
-src/parallel/worker.rt	fits	0	1	1	2fc6b9e278335c872e3e23f41a664b3adbab68cea1c2eb17535efa79bc31ec6f
 src/parser.rt	after_space	0	4	0	2660ba044f8d455606607cc61c4c25f6efa5e196b5264af25c9b92fce99f41f3
 src/parser.rt	guard	0	1	1	ae7db275ce64840d23ee58caf379cd3a26701f8ac7d54697dccd309340e36915
 src/parser.rt	impl Lexer < '_ >::advance	0	3	1	76f8bd6eca8e8a2e44fc15e0adbe536cadfdd327e68fc12b41120d9e0ecca4fc
@@ -272,8 +254,6 @@ src/planner/mode.rt	impl Mode::new	0	7	1	f053a45ea6237f0d022eaafbacb086ca093b0dc
 src/planner/mode.rt	impl Mode::projection	0	2	1	9fad792141113826d1d49fa6beb1e15c4c569ca2011d8269ae2f5497aaaa7dba
 src/planner/mode.rt	impl Mode::rejected_limit	0	5	1	6a5e27ec6d5057d0e9aa81bb3315f56ff2bd8ae51682fbc083ad1d218f062e75
 src/planner/mode.rt	impl Mode::summary	0	2	1	d9a21ff812edb1e96e4b0e9c53f9e602c5352e327a334e8e39ceb2dc2333d9a7
-src/planner/records.rt	builtin	0	1	1	e807b236e7ece01e25b70aaf9ec67b85177f391cec83ce664ca19f2cefe9f126
-src/planner/records.rt	mode_rejection	0	12	1	857a32a622f4714e5dcfe919b20a4b7d27269dfa1950419e809e35cc679b1ebd
 src/quota.rt	step	0	7	1	838ef7ba2e9bdb2a45cd60de63f46cea64a91cfa71c4e6fca11b2fffa9d4d035
 src/unicode.rt	compose	0	8	1	0f39d0c1af244fa681d7532062ff818c46880204ed2770f30b8c0107cf37b1e5
 src/unicode.rt	extend	0	6	1	6524d8a6902481f6308090236976e69d160603600d7c021e9d44c9b681623f84
@@ -313,7 +293,6 @@ src/bigint/block.rt	impl std :: marker :: Model for Digit::ghost Digit				440528
 src/bigint/block.rt	impl std :: marker :: Model for Digit::ghost Value				1991138bc448547872d78388a55cdb5a9f7df56aaa5821b8501c7b662101b5a8
 src/bigint/block.rt	struct Block::ghost bounded				4108928744d899effae6096cbee0fee8740a4d58ae2444d6dec3371c41df4415
 src/bigint/block.rt	struct Digit::ghost decimal				01c067b13695bc0a90e8306dc0a941201a4ff6d9e1c4e1dff6cbec73feae523f
-src/json/ranges.rt	impl < R : Read + Drop > Read for Window < R >::ghost read_gives				c060d8ac3fd349bca7aec3e63e21a2a5dc28f5af59afe2ce5a66a61bcbc36dbb
 src/ops.rt	impl std :: marker :: Model for Value::ghost Array				c7aa03eca45ebd738b305b6fef6d7b5842c6e2fdde2c8d4a8b65ea0459eeac52
 src/ops.rt	impl std :: marker :: Model for Value::ghost Big				0077e8d9ef952d2b1aa27dd647bcd3e6b23f48edfb70afa3973bea1ec439d292
 src/ops.rt	impl std :: marker :: Model for Value::ghost Bool				91eb71da41397cd2f8b2e1338edf2c6602b7e7b04e9ec26d069cc8dbbda1dc81

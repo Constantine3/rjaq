@@ -31,8 +31,6 @@ CONTROLS = {
     "jq.catch": ("swallowed-break",),
     "rjaq.stream": ("replayed-record",),
     "rjaq.planner": ("sibling-default", "lost-match"),
-
-    "rjaq.parallel": ("newer-reply-first",),
 }
 # A local obligation can reject a production fault without establishing
 # a full rule. Only a separate correspondence can earn printed credit.
@@ -56,7 +54,7 @@ SOURCE = "https://arxiv.org/pdf/2403.20132v2"
 # Initial scope. The parent comparison also protects every subsequent addition.
 REQUIRED = set("""
 jq.identity jq.empty jq.comma jq.pipe jq.select jq.map jq.reduce jq.update jq.recursion jq.catch
-rjaq.stream rjaq.planner rjaq.parallel
+rjaq.stream rjaq.planner
 """.split())
 
 
@@ -1358,125 +1356,6 @@ def check_planner(binding, declarations, test, clause, equation, proof, examples
             "expected planned and forced-serial replays including fallback, empty output, prefix and first fault")
     return reference
 
-def check_parallel(binding, declarations, test, clause, equation, proof, examples, bridge, specs, replay, ranges_source):
-    path = "src/parallel.rt"
-    require((binding["file"], binding["function"], binding["clause"], binding["model"]["name"]) ==
-            (path, "take_oldest", "order", "ordered") and clause == rt.tokens("""
-        { result ≡ ring.old.oldest × ring.new.oldest < count × ring.new.pending + 1 ≡ ring.old.pending ×
-          specs.slots count ring.old.oldest ring.old.pending ≡
-              result ∷ specs.slots count ring.new.oldest ring.new.pending ×
-          ((reply : ℕ → List ℕ) (suffix : List ℕ) →
-              foldr (λ i rest. reply i ++ rest) suffix (specs.slots count ring.old.oldest ring.old.pending) ≡
-              reply result ++ foldr (λ i rest. reply i ++ rest) suffix
-                  (specs.slots count ring.new.oldest ring.new.pending)) }
-        """)[0], "expected the oldest live slot and its entire ordered tail")
-    require(equation.splitlines() == ["ordered batch [] suffix = suffix",
-            "ordered batch (i ∷ rest) suffix = batch i ++ ordered batch rest suffix"]
-            and "ordered reply queue suffix ≡ reply first.oldest ++ ordered reply rest suffix" in proof
-            and "deliver-front _ first.oldest it.args.count" in proof, "expected FIFO refinement of the actual returned slot")
-    require(test.module == "rjaq::parallel::tests"
-            and test.test == "ordered_publication_stops_at_the_first_uncommitted_record"
-            and all(calls(test.body, name) for name in ("reserve_slot", "public", "compare"))
-            and all(name in rt.scope_name(test.body) for name in ("started", "active", "joined", "later_error")),
-            "expected held first and competing second worker diagnostics")
-
-    # Keep the proved decisions on the public path. Check nested closure
-    # arguments as tokens, including the write, commit and serial reader.
-    def chain(file, name, *steps):
-        require((file, name) in declarations, f"missing production function {file}:{name}")
-        body = rt.scope_name(declarations[file, name][1])
-        previous = -1
-        for step in steps:
-            needle = rt.scope_name(rt.tokens(step))
-            require(body.count(needle) == 1 and body.index(needle) > previous,
-                    f"check ordered dispatch in {name}: {step}")
-            previous = body.index(needle)
-
-    chain("src/parallel/dispatch.rt", "execute", "Request::public(requested, cpu_limit())",
-          "request.classify(program, opts)", "request.files(program, opts, &mut std::io::stdout().lock(), report)")
-    chain(path, "impl Request::files", "self.run(&mut ranges, &plan, program, opts.compact, out)?",
-          """finish(last, self.stats.resume, ranges, |ranges| {
-              program.execute_stream(ranges.into_serial(), file, out, report, &mut results)
-          })""")
-    chain(path, "impl Request::run", "self.coordinate(ranges, &pool, out)", "slot.stop()", "handle.join()")
-    # A reply must preserve its source offsets and stop on the first
-    # outstanding row, even when serial and parallel output happen to match.
-    chain("src/parallel/worker.rt", "impl Slot::run", "first: job.first", "for (row, end) in job.rows",
-          "query.evaluate(&row, &printer, compact, limit.saturating_sub(reply.bytes))",
-          "if !fits(reply.bytes, bytes.capacity(), limit) { reply.resume = Some(Resume::Budget); break; }",
-          "reply.records.push((bytes, last, end))", "Err(reason) => { reply.resume = Some(reason); break; }",
-          "mail.result = Some(reply)")
-    chain(path, "impl Request::coordinate", "let mut ring = Ring { oldest: 0, pending: 0 }",
-          "batch.first = r.number", "batch.rows.push((bytes.to_vec(), r.end))",
-          "Step::Serial => { end = true; self.stats.resume = Some(Resume::Window); break; }",
-          "let index = reserve_slot(&mut ring, pool.len())", "pool[index].0.send",
-          "let index = take_oldest(&mut ring, pool.len())", "let Some((slot, _)) = pool.get(index)",
-          "let reply = slot.receive()",
-          """last = drain(reply.first, &reply.records, last, &mut |bytes| {
-                out.write_all(bytes).and_then(|_| out.flush()).map_err(output_error)
-             }, &mut |(number, offset)| {
-                if !ranges.commit(number) { return Err((5, "out of order JSON range".to_string())); }
-                self.stats.committed = number;
-                self.stats.offset = offset;
-                Ok(())
-             })?;""", "if !retire(&mut ring, &mut self.stats.resume, reply.resume) { return Ok(last); }")
-    chain(path, "drain", "if *status != 4 { write(bytes)?; last = *status; }",
-          "commit((number, *offset))?", "number = number.saturating_add(1)", "rest = tail")
-    chain(path, "finish", "if resume.is_none() { return Ok(prior); }", "let tail = run(ranges)?",
-          "Ok(file_exit_status(prior, tail))")
-    # Compare supporting production guarantees and trace definitions against
-    # the merge parents as well as the primary FIFO obligation.
-    supporting = []
-    ranges = "impl < R : Read + Drop > JsonRanges < R >::"
-    for file, name, terms in [
-        (path, "reserve_slot", ("append",)), (path, "retire", ("go", "keep", "discard")),
-        (path, "drain", ("prefix",)), (path, "finish", ("complete", "once")),
-        ("src/json/ranges.rt", ranges + "new", ("initial",)),
-        ("src/json/ranges.rt", ranges + "next", ("stable", "stopped", "numbered")),
-        ("src/json/ranges.rt", ranges + "commit", ("suffix", "refused", "ordered", "empty", "position")),
-        ("src/json/ranges.rt", ranges + "into_serial", ("retained", "position")),
-        ("src/main.rt", "file_exit_status", ("empty", "emitted")),
-    ]:
-        header = declarations[file, name][0]
-        clauses = [(header[i+1], header[i+2]) for i, t in enumerate(header) if t == "ensures"]
-        require(tuple(label for label, _ in clauses) == terms, f"missing ordered guarantees in {name}")
-        supporting.append(tuple(clauses))
-    window = [group[group.index("read_gives") + 2] for group in rt.tokens(ranges_source.decode())
-              if isinstance(group, tuple) and "read_gives" in group]
-    require(len(window) == 1 and all(rt.scope_name(rt.tokens(fragment)) in rt.scope_name(window[0])
-            for fragment in ("let held = drop before.head (take before.end before.bytes)",
-                             "after.head ≡ before.head + n", "new ≡ take (length old) held ++ drop (length held) old",
-                             "result ≡ Err e × after.failure ≡ None × after.input ≡ before.input")),
-            "expected ordered readback of retained worker bytes and transport errors")
-    supporting.append(window[0])
-    drain = definition(specs, "Drains", r" .*: .+", equations=True)
-    require("commit c number row.2 (Ok tt) after" in drain[1]
-            and "Drains limit write commit (min (number + 1) limit) rows next mid after result x y" in drain[1]
-            and "write w row.0 (Ok tt) mid" in drain[1]
-            and "specs . Drains" in rt.scope_name(declarations[path, "drain"][0]),
-            "expected the successful and failed drain occurrences")
-    handoff = next((b for b in bridge if " parallel-handoff : " in b), "")
-    require(all(part in handoff for part in (
-        "publish-serial score encode write commit meaning limit at n rows done before room local actual",
-        "exact-cut parse at rows done bytes framed", "retained-suffix meaning score encode at rows done local bytes",
-        "fresh-suffix meaning score emitted done rest prefix suffix empty any",
-        "serial-resume meaning score done rest prefix", "before (Err e) (mid.0 ++ tail.0,"))
-        and any("commit c n row.2 (Ok tt) d × Published (n + 1) rows" in b for b in bridge)
-        and any(b.startswith("short-handoff : ") and "(Err 37) (true ∷ false ∷ [], 1)" in b
-                and "(Ok tt) (true ∷ [], 0)" in b for b in bridge)
-        and any(b.startswith("short-handoff tail = ") and "parallel-handoff byte-result" in b
-                and "short-drain" in b for b in bridge), "expected byte, status and first-failure handoff")
-    require(all(any(needle in row[1] for row in examples) for needle in
-                (b'4\n8\n', b'[1,]', b'1048576', b'@window@', b'"ok":false'))
-            and all(needle in replay for needle in
-                (b'data = data.replace(b"@window@", b"x" * 524288)',
-                 b"for workers, tasks in ((1, 1), (2, 3))", b"/proc/{child.pid}/task", b"live != tasks",
-                 b'elif rule == "rjaq.parallel":\n            results = parallel_runs(program, option, query, source)')),
-            "expected real worker and forced serial replays across all handoff cases")
-    return tuple(supporting) + (drain, definition(specs, "slots", r" .*: .+", equations=True),
-                                definition(specs, "successor", r" .*: .+", equations=True))
-
-
 def proof_binding(key, binding, declarations, native, model, bridge, examples, data, sources, *, previous=False):
     require(isinstance(binding, dict) and set(binding) ==
             {"file", "function", "clause", "model", "test", "counterexample"}, "invalid proof binding")
@@ -1549,11 +1428,6 @@ def proof_binding(key, binding, declarations, native, model, bridge, examples, d
     if key == "rjaq.planner":
         reference += check_planner(binding, declarations, item, matches[0], reference[1], proof, examples,
                                    bridge, model, sources, data[REPLAY])
-
-    if key == "rjaq.parallel":
-        reference += check_parallel(binding, declarations, item, matches[0], reference[1],
-                                    proof, examples, bridge, blocks(data[SPECS]), data[REPLAY],
-                                    sources["src/json/ranges.rt"])
     return matches[0], reference, item.calls
 
 

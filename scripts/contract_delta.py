@@ -8,8 +8,8 @@ import re
 import sys
 import tempfile
 
-from contract_coverage import inventory_sources
-from retention import ERRORS, compare_pr, fetch_history, files, git
+from contract_coverage import inventory_sources, summary as totals
+from retention import ERRORS, compare_pr, fetch_history, files, git, retirements
 import printed_rules as printed
 import semantic_coverage as semantic
 
@@ -62,8 +62,16 @@ def event_base(event, payload, sha, head, parents):
     return commit(parents[0])
 
 
-def production(revision):
-    return inventory_sources(files(revision))["production"]
+def production_delta(before, after, summary=None):
+    old = inventory_sources(before)["functions"]
+    new = inventory_sources(after)["functions"]
+    remaining = {(row["file"], row["function"]) for row in new}
+    for retired in retirements(before, after):
+        keep = [row for row in old if row["file"] not in retired.modules and
+                (row["file"], row["function"]) not in retired.functions - remaining]
+        print(f"Retired {retired.name}: {totals(old)} -> {totals(keep)} before comparing retained code")
+        old = keep
+    compare(totals(old), totals(new), summary)
 
 
 def compare(before, after, summary=None):
@@ -127,6 +135,11 @@ def semantic_delta(base, head, repo=None):
     retain_jq(files(base, repo, paths=JQ_INPUTS), files(head, repo, paths=JQ_INPUTS))
     before, previous_rows = semantic_snapshot(base, repo, previous=True)
     after, current_rows = semantic_snapshot(head, repo)
+    if before and after and before.keys() - after.keys():
+        for retired in retirements(files(base, repo), files(head, repo)):
+            for key in sorted((before.keys() - after.keys()) & retired.rules):
+                print(f"Retired semantic rule {key} with {retired.name}", flush=True)
+                del before[key]
     change = semantic.compare(before, after)
     rows = printed.compare(previous_rows, current_rows)
     for line in rows:
@@ -164,7 +177,7 @@ def main():
         print(f"Production contract comparison: {base} -> {head}", flush=True)
         errors = []
         try:
-            compare(production(base), production(head), os.getenv("GITHUB_STEP_SUMMARY") if args.ci else None)
+            production_delta(files(base), files(head), os.getenv("GITHUB_STEP_SUMMARY") if args.ci else None)
         except ERRORS as error:
             errors.append(str(error))
         if args.ci and event == "pull_request":

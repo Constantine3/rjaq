@@ -79,7 +79,7 @@ def cases():
     yield Case("many", ".v[]", b'{"v":[2,3,3]}\n{"v":[]}\n{"v":[false]}\n{"v":[]}',
                b"2\n3\n3\nfalse\n", 1)
     # The last block has records but contributes no result. The last actual
-    # output is false even when the final worker observes only empty streams.
+    # output is false even when all later records emit empty streams.
     yield Case("empty-tail", "select(.emit) | .v",
                b'{"emit":true,"v":1}\n{"emit":true,"v":false}\n' + b'{}\n' * (BLOCK // 3 + 1),
                b"1\nfalse\n", 1)
@@ -172,14 +172,10 @@ def main():
     parser.add_argument("serial", type=Path)
     parser.add_argument("--baseline", type=Path, help="pinned public Linux x86-64 binary")
     parser.add_argument("--candidate", type=Path)
-    parser.add_argument("--candidate-arg", action="append", default=[], help="repeatable, may contain {workers}")
-    parser.add_argument("--workers", type=int, nargs="+")
+    parser.add_argument("--candidate-arg", action="append", default=[], help="repeatable candidate argument")
     args = parser.parse_args()
-    template = any("{workers}" in arg for arg in args.candidate_arg)
-    if (args.candidate_arg or args.workers) and not args.candidate:
+    if args.candidate_arg and not args.candidate:
         parser.error("candidate options require --candidate")
-    if template != bool(args.workers) or any(count < 1 for count in args.workers or []):
-        parser.error("use {workers} and positive --workers counts together")
 
     check_oracle()
     with tempfile.TemporaryDirectory() as tmp:
@@ -198,10 +194,7 @@ def main():
         if args.baseline:
             check("public", args.baseline, [], serial)
         if args.candidate:
-            for count in args.workers or [None]:
-                flags = [arg.replace("{workers}", str(count)) for arg in args.candidate_arg]
-                label = f"candidate workers={count}" if count else "candidate"
-                check(label, args.candidate, flags, serial)
+            check("candidate", args.candidate, args.candidate_arg, serial)
 
 
 if __name__ == "__main__":

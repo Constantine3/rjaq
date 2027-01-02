@@ -1,7 +1,6 @@
 """Check Linux JSONL inputs whose reported size is zero.
 
 Replay with python3 tests/jsonl_zero_size.py ./bazel-bin/rjaq.
-A candidate wrapper can add worker options and forward all arguments and stdin.
 """
 
 import argparse

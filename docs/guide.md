@@ -236,50 +236,6 @@ Combining `--explain` with `--check`, `-i`, `-o` or a following
 validated but do not format the JSON plans. Neither filter source nor
 bound values appear in them. Filenames are visible.
 
-### Request workers for one JSON file
-
-The unreleased candidate accepts `--threads N` with a separate count from 1 to 8.
-Use ASCII digits. Leading zeros are allowed. The last count applies if all are valid.
-A missing, signed, fractional or out-of-range count gives status 2 before input.
-There is no short alias. The default and `--threads 1` are serial.
-
-Set `candidate` to the path of the [verified build](scripting.md#discover-an-option-before-running-a-script).
-From the repository root, inspect the plan and then extract the trace IDs.
-
-```sh
-"$candidate" --threads 4 --explain -M '.traceId' examples/ai/otel.jsonl
-"$candidate" --threads 4 -M '.traceId' examples/ai/otel.jsonl
-```
-
-Only an explicit request adds a `threads` object to `--explain`. The top-level
-`plan` still names the reader. Inside `threads`, `requested` is the count,
-`cpu_limit` is the number of logical CPUs allowed by process affinity or `null`
-if unknown, and `max_workers` is the upper bound excluding the calling thread.
-The runtime does not check cgroup quotas. The nested `plan` is `serial` or
-`conditional`. Read `reason` for the decision. The first command never opens the
-file. Even with a conditional plan, the second reads this small file serially
-and prints the five IDs in order.
-
-- Workers require one regular file of at least 64 KiB. The ordinary JSON grammar
-  still applies, including multiline values. Standard input, pipes, multiple files,
-  other formats, `-s`, `--stream` and `--seq` stay serial.
-- Supported filters include `.`, `.n`, `select(.ok) | .n`, `empty` and `"x" * .n`
-  optionally followed by `| length`. Each fixed path allows 32 string keys totaling
-  up to 4,096 bytes. The repeated literal allows 4,096 bytes. Extra reads and
-  filters producing multiple results per record stay serial.
-- Use buffered JSON on stdout with at most 32 spaces of indentation. `-M` disables
-  automatic color. Colors, `-e`, `-i`, `-o`, `--unbuffered` and raw output stay
-  serial. `-j` alone selects raw output. Both `-j --to json` and `--to json -j`
-  keep JSON quoting and omit the final LF.
-- The worker count is capped by the request and available CPUs. Execution stays
-  serial when fewer than 2 CPUs are available, the count is unknown, or either
-  soft limit `RLIMIT_AS` or `RLIMIT_DATA` is finite or unreadable. On startup
-  failure or a worker budget overrun, the caller resumes serially at the first
-  uncommitted record, preserving output and error order.
-
-Workers can increase time and memory use. Check the [measurements](ai-benchmarks.md#requesting-json-workers)
-before enabling them for a workload.
-
 ### Start under a process memory limit
 
 On Linux x86-64 the candidate reserves 192 MiB of virtual address space for
@@ -289,9 +245,9 @@ could prevent Linux from loading even `rjaq --version`.
 The [startup tests](../tests/agent_cli.py) set the soft limit for address
 space (`RLIMIT_AS`) or the data segment (`RLIMIT_DATA`) to 256 MiB, one at a
 time. The remaining 64 MiB must cover other memory counted by that limit.
-The tests check `--version`, a small JSON query, a structured input error and
-serial execution of a `--threads 2` request. These checks establish no minimum
-for other jobs. Resident memory and container quotas are separate measures.
+The tests check `--version`, a field projection on stdin and a file, and a
+structured input error. Other jobs may require more memory. Resident memory
+and container quotas are separate measures.
 
 With too little space, Linux can still fail to load the program before it can
 print a diagnostic. Exhausting the smaller table or running out of memory

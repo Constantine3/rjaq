@@ -613,9 +613,7 @@
     "AGENTS.md": ["#choosing-comparison-tools", "#stable-releases", "#"],
     "CHANGELOG.md": [
       "#choosing-comparison-tools",
-      "#requesting-json-workers",
       "#keeping-space-for-conditional-counts",
-      "#timing-ordered-jsonl-workers",
       "#counting-outcomes-under-a-grouping-budget",
       "#reading-yaml-before-eof",
       "#skipping-wide-csv-and-tsv-fields",
@@ -654,45 +652,6 @@
     ],
     "CONTRIBUTING.md": ["#stable-releases", "#choosing-comparison-tools"],
     "README.md": ["#stable-releases"],
-    "docs/benchmarks/jsonl-threads/README.md": [
-      "docs/benchmarks/jsonl-threads/summary.tsv",
-      "docs/benchmarks/jsonl-threads/peers/comparison.md",
-      "docs/benchmarks/jsonl-threads/manifest.json",
-      "docs/benchmarks/jsonl-threads/sample.py",
-      "docs/benchmarks/jsonl-threads/samples.jsonl",
-      "docs/benchmarks/jsonl-threads/dispatch.json",
-      "docs/benchmarks/jsonl-threads/upgrade.json",
-      "docs/benchmarks/jsonl-threads/peers/README.md",
-      "docs/benchmarks/jsonl-threads/manifest.json"
-    ],
-    "docs/benchmarks/jsonl-threads/peers/README.md": [
-      "docs/benchmarks/jsonl-threads/peers/comparison.md",
-      "docs/benchmarks/jsonl-threads/peers/programs.json",
-      "docs/benchmarks/jsonl-threads/peers/evidence.json",
-      "docs/benchmarks/jsonl-threads/peers/summary.json",
-      "docs/benchmarks/jsonl-threads/peers/evidence.json",
-      "docs/benchmarks/jsonl-threads/peers/cases.py",
-      "docs/benchmarks/jsonl-threads/peers/pilot.json",
-      "docs/benchmarks/jsonl-threads/peers/controls.py",
-      "docs/benchmarks/jsonl-threads/peers/controls.json",
-      "docs/benchmarks/jsonl-threads/peers/preflight.json",
-      "docs/benchmarks/jsonl-threads/peers/probes.jsonl",
-      "docs/benchmarks/jsonl-threads/peers/audit.py",
-      "docs/benchmarks/jsonl-threads/peers/invalid.py",
-      "docs/benchmarks/jsonl-threads/peers/invalid.json",
-      "docs/benchmarks/jsonl-threads/peers/commands.py",
-      "docs/benchmarks/jsonl-threads/peers/run.py",
-      "docs/benchmarks/jsonl-threads/peers/samples.jsonl",
-      "docs/benchmarks/jsonl-threads/peers/meter.py",
-      "docs/benchmarks/jsonl-threads/peers/package-lock.json",
-      "docs/benchmarks/jsonl-threads/peers/paths.example.json"
-    ],
-    "docs/benchmarks/jsonl-threads/peers/comparison.md": [
-      "docs/benchmarks/jsonl-threads/peers/README.md",
-      "docs/benchmarks/jsonl-threads/peers/samples.jsonl",
-      "docs/benchmarks/jsonl-threads/peers/summary.json",
-      "docs/benchmarks/jsonl-threads/peers/programs.json"
-    ],
     "docs/benchmarks/repeated-counts/final/report.md": [
       "docs/benchmarks/repeated-counts/final/builds.json",
       "docs/benchmarks/repeated-counts/final/manifest.json",
@@ -722,7 +681,6 @@
     ],
     "docs/guide.md": [
       "#",
-      "#requesting-json-workers",
       "@v0.14.0/docs/guide.md",
       "#fixed-fields-with-defaults",
       "#indexed-paths-with-defaults",
@@ -732,7 +690,6 @@
     ],
     "docs/release-ci.md": ["#choosing-comparison-tools"],
     "docs/roadmap.md": ["#", "@a2b17535d960bd75c0a0a2071c7fb536d6c69963/docs/roadmap.md"],
-    "docs/stable-comparison.md": ["docs/benchmarks/latency-2026-12-31/manifest.json", "docs/benchmarks/latency-2026-12-31/samples.jsonl", "#stable-releases", "#measurement-log", "#reproduce-the-comparison"],
-    "tests/jsonl_order.md": ["docs/benchmarks/jsonl-threads/README.md", "docs/benchmarks/jsonl-threads/peers/comparison.md", "docs/benchmarks/jsonl-workers/evidence.json", "docs/benchmarks/jsonl-workers/run.py", "docs/benchmarks/jsonl-workers/controls.json", "docs/benchmarks/jsonl-workers/probes.jsonl", "docs/benchmarks/jsonl-workers/samples.jsonl"]
+    "docs/stable-comparison.md": ["docs/benchmarks/latency-2026-12-31/manifest.json", "docs/benchmarks/latency-2026-12-31/samples.jsonl", "#stable-releases", "#measurement-log", "#reproduce-the-comparison"]
   }
 }
