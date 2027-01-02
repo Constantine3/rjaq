@@ -529,12 +529,21 @@ fn resolve_body(def: &mut Definition, scope: &mut Names) {
 }
 
 fn bind(pat: &mut Pattern, scope: &mut Names) {
-    resolve_keys(pat, scope);
-    pat.variables(&mut |name| local(scope, name, VARIABLE));
+    if matches!(pat, Pattern::Choices(..)) {
+        pat.variables(&mut |name| local(scope, name, VARIABLE));
+        resolve_keys(pat, scope);
+    } else {
+        resolve_keys(pat, scope);
+        pat.variables(&mut |name| local(scope, name, VARIABLE));
+    }
 }
 
 fn resolve_keys(pat: &mut Pattern, scope: &mut Names) {
-    if let Pattern::Parts(items) = pat {
+    if let Pattern::Choices(branches, _) = pat {
+        for branch in branches {
+            resolve_keys(branch, scope);
+        }
+    } else if let Pattern::Parts(items) = pat {
         for (key, sub) in items {
             resolve(key, scope);
             resolve_keys(sub, scope);

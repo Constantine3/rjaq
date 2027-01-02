@@ -92,8 +92,13 @@ lexical variables, destructuring, labels, conditionals, path expressions,
 updates, folds and string interpolation. Modules are resolved with `-L`,
 `include` and `import`. Use `-f` to run a filter file.
 
-rjaq limits nested function calls, argument bindings and recursive
-update steps to 256 active frames. The evaluator also limits each
+For logs where `event` is an object or an array containing one object,
+use `. as {event:{$id}} ?// {event:[{$id}]} | $id`. A catchable error
+while matching or evaluating the body tries the next pattern. A missing
+field can bind `null` successfully. Use `//` for a value default.
+
+rjaq limits nested function calls, argument bindings, suspended pattern
+matches and recursive update steps to 256 active frames. The evaluator also limits each
 recursive filter to 16,384 pending comma branches. A function with
 arguments can use several frames per call. Exceeding either limit
 raises an error that `try` can catch (status 5 if uncaught). Use `reduce` for

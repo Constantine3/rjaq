@@ -782,6 +782,11 @@ pub(super) fn each(expr: &Expr, input: &Value, env: &Env, emit: &mut Item<'_>) -
         Expr::Bind(values, pat, body) => each(values, input, env, &mut |item| {
             bind_step((pat, env, body.as_ref()), input, item, &mut |request| match request {
                 Ok((((pattern, outer, filter), original), value))
+                    if matches!(pattern, Pattern::Choices(..)) =>
+                    forward(emit, &mut |out| {
+                        bind(pattern, value, outer, &mut |ctx| eval(filter, original, ctx, out))
+                    }),
+                Ok((((pattern, outer, filter), original), value))
                     if matches!(pattern, Pattern::Parts(_)) => {
                     let mut downstream = false;
                     let outcome = bind(pattern, value, outer, &mut |ctx| {

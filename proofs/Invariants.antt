@@ -117,11 +117,13 @@ validate-visible = record {
 
 abbrev pub validate-check_keys {𝓁} : validate-check_keys-given {𝓁, _}
 validate-check_keys = record {
+  branches = λ now. now.scope.old ≡ now.args.scope.old;
   keys = λ now. now.scope.old ≡ now.args.scope.old;
 }
 
 abbrev pub validate-declare {𝓁} : validate-declare-given {𝓁, _}
 validate-declare = record {
+  names = λ now. take (length now.args.scope.old) now.scope.old ≡ now.args.scope.old;
   parts = λ now. take (length now.args.scope.old) now.scope.old ≡ now.args.scope.old;
 }
 

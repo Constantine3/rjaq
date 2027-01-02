@@ -79,6 +79,22 @@ escapes both handlers and exits the label. rjaq also produces no
 output and returns 4. The `jq.catch/9` comparison keeps both the
 1.8.2 output and status differences visible.
 
+The same jump matters in a destructuring alternative. On `1`,
+`first(. as $a ?// $b | if $a then 7,error(1) else 8 end)` emits both
+`7` and `8` on the pin. rjaq and
+[upstream jq](https://github.com/jqlang/jq/tree/f1e5d562ac933c98bb94f761aa45926da9e42e95)
+stop at `7`. They also retain the path root when a branch fails.
+For `{"x":"a","a":2}`, `(. as [$x] ?// {$x} | .[$x]) = 7` changes
+`a` to `7`. The pin rejects that path with status 5. The
+[CLI tests](../tests/agent_cli.py) keep the release observations separate.
+
+A catchable error in a `?//` body can trigger another match after earlier
+results have been emitted. Each attempt starts with the same source value
+and all pattern variables set to `null`. Earlier bindings are available to
+computed keys within that attempt. Reads from `input` stay consumed. A
+caught error can commit a replacement under `-i`. An uncaught updater
+failure cancels the edit instead of redirecting it to a fallback path.
+
 For `printf 0 | jq -c '1 / .'`, jq 1.8.2 reports line zero because
 there is no final LF. The [upstream reader](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/src/util.c#L435-L474)
 counts the unfinished line. rjaq reports line one with or without LF.

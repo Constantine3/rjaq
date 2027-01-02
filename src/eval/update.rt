@@ -56,19 +56,33 @@ fn modify(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mu
     // cannot shift the paths that follow it.
     let mut current = input.clone();
     let mut deletions = Vec::new();
-    paths::trace(place, input, env, &[], &mut |keys, _| {
+    let mut failure = None;
+    let status = paths::trace(place, input, env, &[], &mut |keys, _| {
         let mut replacement = None;
-        paths::get(&current, keys, &mut |v| {
+        let result = paths::get(&current, keys, &mut |v| {
             replacement = first(v, env, change)?;
             Ok(())
-        })?;
-        if let Some(value) = replacement {
+        });
+        let result = if result.is_err() {
+            result
+        } else if let Some(value) = replacement {
             edits::edit(&mut current, keys, Some(&value), env)
         } else {
             deletions.push(keys.to_vec());
             Ok(())
+        };
+        // A ?// in the selector can retry a failed match. It must not
+        // reinterpret an updater failure as a request to edit another key.
+        match result {
+            Err(error @ (Signal::Error(_) | Signal::Diagnostic(..))) => {
+                failure = Some(error);
+                Err(Signal::Stop(env.id()?))
+            }
+            other => other,
         }
-    })?;
+    });
+    if let Some(error) = failure { return Err(error); }
+    status?;
     let paths = deletions.iter().map(|p| p.as_slice()).collect();
     edits::remove(current, paths, env, emit)
 }
@@ -519,6 +533,9 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
         Expr::Bind(xs, Pattern::Var(name), body) => updates(xs, input, env, &|val, v, out| {
             apply(body, v, &env.push(Binding::Variable(name, val)), change, out)
         }, emit),
+        // Retrying a failed pattern needs the original selector input
+        // and all successful changes to earlier paths.
+        Expr::Bind(_, Pattern::Choices(..), _) => modify(place, input, env, change, emit),
         Expr::Bind(xs, pat, body) => {
             let mut states = States::new(input);
             let id = env.id()?;

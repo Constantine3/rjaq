@@ -169,9 +169,19 @@ def binding(declarations, native, model, bridge, examples, *, previous=False):
             })
         }),
     """)
-    # A prior tree can predate separate destructuring. Only allow the
-    # reviewed guard for parts before the single-variable request.
+    # Older snapshots predate the optional key environment used to
+    # distinguish ordinary patterns from ?// alternatives. Current
+    # candidates must retain both guards and the lexical variable route.
     product = "src/eval/product.rt"
+    legacy = previous and declarations[path, "bind"][1] == rt.tokens(
+        "{ bind_in(pat, v, env, env, body) }")[0]
+    choices = "" if legacy else """
+                Ok((((pattern, outer, filter), original), value))
+                    if matches!(pattern, Pattern::Choices(..)) =>
+                    forward(emit, &mut |out| {
+                        bind(pattern, value, outer, &mut |ctx| eval(filter, original, ctx, out))
+                    }),
+    """
     parts = """
                 Ok((((pattern, outer, filter), original), value))
                     if matches!(pattern, Pattern::Parts(_)) => {
@@ -187,7 +197,7 @@ def binding(declarations, native, model, bridge, examples, *, previous=False):
     sc.dispatch(declarations, product, "each", """
         Expr::Bind(values, pat, body) => each(values, input, env, &mut |item| {
             bind_step((pat, env, body.as_ref()), input, item, &mut |request| match request {
-    """ + parts + """
+    """ + choices + parts + """
                 Ok((((pattern, outer, filter), original), value)) =>
                     bind(pattern, value, outer, &mut |ctx| each(filter, original, ctx, emit)),
                 Err(signal) => emit(Err(signal)),
@@ -196,7 +206,8 @@ def binding(declarations, native, model, bridge, examples, *, previous=False):
     """)
     sc.dispatch(declarations, path, "bind_in",
                 "Pattern::Var(name) => body(&env.push(Binding::Variable(name, v))),", subject="pat")
-    require(declarations[path, "bind"][1] == rt.tokens("{ bind_in(pat, v, env, env, body) }")[0]
+    require((legacy or declarations[path, "bind"][1] == rt.tokens(
+                "{ bind_in(pat, v, Some(env), env, body) }")[0])
             and declarations[path, "impl < 'a > Env < 'a >::push"][1] == rt.tokens(
                 "{ Env { runtime: self.runtime, parent: Some(self), binding, } }")[0],
             "eval.bind must install one fresh frame in the outer environment")

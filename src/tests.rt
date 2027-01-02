@@ -1660,6 +1660,20 @@ fn pattern_keys_use_outer_scope() {
 
 #[test]
 #[unconfined]
+fn destructuring_choices_reset_all_names_and_keep_the_source() {
+    check(".[] as [$x] ?// {$y} ?// $z | [$x,$y,$z]",
+          r#"[[1],{"y":2},3]"#, &["[1,null,null]", "[null,2,null]", "[null,null,3]"]);
+    check("9 as $y | . as [$x] ?// $y | [$x,$y]", "[1]", &["[1,null]"]);
+    check(". as {a:$key,($key):$value} ?// $v | [$key,$value,$v]",
+          r#"{"a":"b","b":42}"#, &[r#"["b",42,null]"#]);
+    check(". as $a ?// $b | if $a then 1,error(7) else 2 end", "3", &["1","2"]);
+    check("try (. as $a ?// $b | error([$a,$b])) catch .", "1", &["[null,1]"]);
+    check(". as $a ?// $b | if $a then empty else 2 end", "1", &[]);
+    assert!(run(". as [[$x] ?// $y] | $x", "[]").is_err());
+}
+
+#[test]
+#[unconfined]
 fn destructuring_preserves_captures_and_match_order() {
     check(". as {$a, $b:[$c, $d]} | [$a, $b, $c, $d]",
           r#"{"a":1,"b":[2,3]}"#, &["[1,[2,3],2,3]"]);
