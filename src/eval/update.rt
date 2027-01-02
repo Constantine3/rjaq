@@ -1,6 +1,5 @@
-//! Pathless updates. A comma applies both updates in sequence. Iterating
-//! over an array can expand or remove elements, whereas an indexed update
-//! keeps the first replacement and deletes the slot for an empty result.
+//! Path updates take the first replacement for each match. Defer deletions
+//! until all paths have run so removing one slot cannot shift another.
 use super::*;
 ghost { from Rattle.core.specs.Sequences.Slice use HasAt };
 
@@ -24,6 +23,34 @@ pub(super) fn assign(
         {
             let values = source::Values::new(paths, input, env)?;
             return edits::path_values(&values, 0, 0, input, rhs, env, emit);
+        }
+        // A single existing array slot cannot shift a later selector.
+        // For multiple paths, update values immediately, but collect every
+        // empty result and delete from the final root in one operation.
+        if let Expr::Path(base, steps) = place && matches!(base.as_ref(), Expr::Id)
+            && let [Step { lookup: Lookup::Index(Expr::Literal(key @ Value::Int(i))), .. }] = steps.as_slice()
+            && let Value::Array(xs) = input && paths::offset(xs.len(), *i).is_some()
+        {
+            return indexed(input, key, false, env, &|v, out| eval(rhs, v, env, out), emit);
+        }
+        if matches!(place, Expr::Id | Expr::Comma(_, _) | Expr::Path(_, _)) {
+            let mut current = input.clone();
+            let mut deletions = Vec::new();
+            paths::trace(place, input, env, &[], &mut |keys, _| {
+                let mut replacement = None;
+                paths::get(&current, keys, &mut |v| {
+                    replacement = first(v, env, &|value, out| eval(rhs, value, env, out))?;
+                    Ok(())
+                })?;
+                if let Some(value) = replacement {
+                    edits::edit(&mut current, keys, Some(&value), env)
+                } else {
+                    deletions.push(keys.to_vec());
+                    Ok(())
+                }
+            })?;
+            let paths = deletions.iter().map(|p| p.as_slice()).collect();
+            return edits::remove(current, paths, env, emit);
         }
         return apply(
             place,
@@ -550,8 +577,8 @@ fn target_exit<F: Fn(&str) -> Option<usize> + std::marker::Unconditional>(
 #[test]
 #[unconfined]
 fn fixed_edits_compose_on_the_current_array() {
-    // Preserve the tokens at the two visited slots independently of the
-    // integer tags used by the Value model.
+    // The primitive edits one array at a time. The CLI schedules removals
+    // together and only uses this primitive for a single existing slot.
     let mut seen = Vec::new();
     let mut remove = |x: &usize| {
         seen.push(*x);
@@ -571,13 +598,14 @@ fn fixed_edits_compose_on_the_current_array() {
     assert_eq!(failed, Err(20usize));
 
     for (query, expected) in [
-        ("(.[0],.[1]) |= empty", "[20,40]"),
+        ("(.[0],.[1]) |= empty", "[30,40]"),
         ("(.[1],.[0]) |= empty", "[30,40]"),
-        ("(.[0],.[0]) |= empty", "[30,40]"),
+        ("(.[0],.[0]) |= empty", "[20,30,40]"),
         ("(.[0],.[0]) |= .+1", "[12,20,30,40]"),
         ("(.[0],.[0]) |= (.+1,input)", "[12,20,30,40]"),
-        ("(.[0],.[1]) |= if . == 10 then empty else .+1 end", "[20,31,40]"),
-        ("(.[0],.[0]) |= if . == 10 then empty else .+1 end", "[21,30,40]"),
+        ("(.[0],.[1]) |= if . == 10 then empty else .+1 end", "[21,30,40]"),
+        ("(.[0],.[0]) |= if . == 10 then empty else .+1 end", "[20,30,40]"),
+        (".[] |= (.+1, .+2)", "[11,21,31,41]"),
     ] {
         let mut opts = crate::cli::Options::default();
         opts.filter = Some(query.to_string());
@@ -600,7 +628,7 @@ fn fixed_edits_compose_on_the_current_array() {
 #[unconfined]
 fn failed_second_edit_never_publishes_the_first_root() {
     let mut opts = crate::cli::Options::default();
-    opts.filter = Some(r#"(.[0],.[0]) |= if . == 10 then empty else error("stop") end"#.to_string());
+    opts.filter = Some(r#"(.[0],.[1]) |= if . == 10 then empty else error("stop") end"#.to_string());
     let expr = crate::cli_modules::load(&opts, &mut Vec::new()).unwrap();
     let input = crate::cli::single("[10,20,30,40]").unwrap();
     let runtime = Runtime::new(Vec::new(), Vec::new());
@@ -611,7 +639,7 @@ fn failed_second_edit_never_publishes_the_first_root() {
     opts.filter = Some("(.[0],.[1]) |= empty".to_string());
     let expr = crate::cli_modules::load(&opts, &mut Vec::new()).unwrap();
     let status = run_cli(&expr, &input, &runtime, &mut |v| {
-        assert_eq!(stringify(v), "[20,40]");
+        assert_eq!(stringify(v), "[30,40]");
         Err((141, "closed".to_string()))
     });
     assert_eq!(status, Err((141, "closed".to_string())));

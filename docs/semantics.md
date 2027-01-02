@@ -36,7 +36,7 @@ contradicts a law, preserve the witness and investigate [upstream bugs](compatib
 Resolve the discrepancy before choosing a proof target. A negative control
 must distinguish a violation of the intended law.
 
-The 11/12 count describes bindings to the current model. On
+The original 11/12 count described bindings to a model. On
 [`43548f8`](https://github.com/Constantine3/rjaq/commit/43548f8156a33e3f6aeb2f5c0246f36a741450a5),
 we ran the 133 historical rule and 30 printed-rule [examples](../tests/jq/cases.jsonl)
 as common CLI queries with their input bytes and flags. Of these, 111 matched
@@ -214,12 +214,12 @@ on 10 functions, including 5 new helpers. It adds no rule credit.
 ## First production proofs
 
 The production proofs cover `.`, `empty`, ordered concatenation, pipes, `map` on finite arrays,
-branching replay of finite `reduce`, updates at fixed nonnegative array indices,
+branching replay of finite `reduce`,
 terminating nullary self-calls in tail position and ordinary `try … catch`.
 The execution proofs cover serial evaluation on finite JSON input and single-field projection
 with a constant default.
 
-Proof coverage of the model is 11/12 (91.67%). The [AnTT model](../proofs/Semantics.antt) defines finite JSON trees
+Proof coverage of the model is 10/12 (83.33%). The [AnTT model](../proofs/Semantics.antt) defines finite JSON trees
 with abstract numbers and strings, ordered fields, a stack of bindings and ordered results. It assumes unique keys.
 The two leaf rules work for any payload. This includes a borrowed value with nested data.
 No proof of parsing, numeric precision or the semantics of rjaq’s binary extensions follows.
@@ -544,39 +544,28 @@ For `label $out | ((try (1,break $out,2) catch 9),3)`, rjaq and the pinned jaq e
 
 ## Updating the current array
 
-[Rule `jq.update`](https://github.com/Constantine3/rjaq/issues/825) covers a finite comma sequence of
-fixed nonnegative array indices, each valid when visited. A path-based implementation can collect
-locations on the original input. Section 5.3, Table 7 instead applies each selector to the preceding
-result. The [index operation](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/json.md#L86-L96)
-keeps the first replacement or deletes the slot for an empty stream. Repeated indices are allowed.
+[Rule `jq.update`](https://github.com/Constantine3/rjaq/issues/825) has partial evidence.
+A single in-bounds integer index reaches [`edit_slot`](../src/eval/update.rt). Its contract
+covers the selected value, the callback state, the replacement or deletion and any
+propagated signal. The [proof](../proofs/Lib.antt) relates sequences of these edits
+to [`update`](../proofs/Semantics.antt), where a deletion shifts later indices immediately.
 
-On `[10,20,30,40]`, the [CLI replays](../tests/semantic_replay.py) give the following results.
-These four cases all exit 0 without diagnostics. The peer runs are observations.
+For multiple paths jq collects the locations on the original input. Each updater
+sees the latest value, keeps the first replacement and schedules an empty result
+for deletion. Deletions run together at the end. The sequence model cannot establish
+this behavior. We retain the single-slot contract, its mutation check and the
+historical counterexamples, and exclude the whole rule from the count.
 
-| Filter | Visited by rjaq | rjaq and jaq | jq |
+The [CLI checks](../tests/semantic_replay.py) use `[10,20,30,40]` for these cases.
+Each exits 0 with no diagnostics. All 15 update examples are checked against
+[the pinned jq results](../tests/jq/cases.jsonl).
+
+| Filter | Visited by rjaq | rjaq and jq | Previous rjaq |
 | --- | --- | --- | --- |
-| `(.[0],.[1]) \|= empty` | `10,30` | `[20,40]` | `[30,40]` |
+| `(.[0],.[1]) \|= empty` | `10,20` | `[30,40]` | `[20,40]` |
 | `(.[1],.[0]) \|= empty` | `20,10` | `[30,40]` | `[30,40]` |
-| `(.[0],.[0]) \|= empty` | `10,20` | `[30,40]` | `[20,30,40]` |
+| `(.[0],.[0]) \|= empty` | `10,10` | `[20,30,40]` | `[30,40]` |
 | `(.[0],.[0]) \|= .+1` | `10,11` | `[12,20,30,40]` | `[12,20,30,40]` |
-
-[`eval`](../src/eval.rt) dispatches `|=` to [`assign`](../src/eval/update.rt). In `apply`,
-`pipe_step` forwards each new root to the right side. `steps` reaches `indexed`, which
-resolves the current offset and calls `edit_slot`. Its callback runs `first`.
-`first_result` saves one value and issues the matching stop. The slot contract binds the selected
-value and callback states, the exact vector edit or propagated signal, and the remaining edits.
-The [proof](../proofs/Lib.antt) relates the vector [`EditTrace`](../specs/Lib.antt) in both directions
-to the independent structural [`update`](../proofs/Semantics.antt). The second edit sees the first
-result even when the first deletion moved every later element. The four witnesses check the
-visited values before projection. `edit-erasure` uses `[0,1,2]` with the repeated index `0`.
-The tags for `0` and `1` coincide. The first decision deletes and the second replaces, yielding
-`[2,2]`. Each supplied decision must match the corresponding semantic input under projection.
-Native and CLI tests check actual integers and nested payloads.
-
-The sequence proof assumes a successful updater determined by the current value, with a first result
-or a finite empty stream, and a producer that obeys a stop. Tests and source checks cover dispatch,
-the surrounding callback plumbing, failure and output. Parsing, out-of-bounds behavior, arbitrary
-selector expressions, slices, objects, external state and recursive updates remain outside this rule.
 
 ## Serial execution and continuation
 

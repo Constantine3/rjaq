@@ -1210,3 +1210,8 @@
 ["probe.object-write/failure", "-c", "[try (.a.b = error(\"stop\")) catch ., .]", "{}\n", [0, "[\"stop\",{}]\n", ""]]
 ["probe.object-write/snapshot", "-c", ". as $old | (.a.b = 7) | [.,$old]", "{}\n", [0, "[{\"a\":{\"b\":7}},{}]\n", ""]]
 ["probe.object-write/non-array", "-c", "try setpath({x:\"a\"};9) catch .", "{}\n", [0, "\"Path must be specified as an array\"\n", ""]]
+["probe.deferred/unchanged-parent", "-c", ".a.b |= empty", "{}\n", [0, "{}\n", ""]]
+["probe.deferred/root", "-c", ". |= empty", "[1]\n", [0, "null\n", ""]]
+["probe.deferred/nested", "-c", "(.x,.x.y) |= empty", "{\"x\":{\"y\":3}}\n", [0, "{}\n", ""]]
+["probe.deferred/first-per-slot", "-c", ".[] |= (.+1, .+2)", "[1,2]\n", [0, "[2,3]\n", ""]]
+["probe.deferred/live-values", "-c", "(.[], .[1]) |= .+1", "[3,4]\n", [0, "[4,6]\n", ""]]

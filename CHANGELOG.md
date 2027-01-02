@@ -8,6 +8,11 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking fix**. Path updates with `|=` keep the first replacement at
+  each match and remove empty results together. On `[10,20,30,40]`,
+  `(.[0],.[1]) |= empty` leaves `[30,40]`. Use `(.[0] |= empty) | (.[1] |= empty)`
+  to visit a shifted array, or `[.[] | f]` to keep every output from `f`.
+
 - **Breaking fix**. Assignments and `setpath` create missing or null object
   parents. `{} | .a.b = 1` now returns `{"a":{"b":1}}`. To require an existing
   object, guard the edit with `select(.a | type == "object")`. Pass paths to

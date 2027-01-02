@@ -203,9 +203,9 @@ def bypassed_product(project, env):
 def shifted_deletion(project, env):
     # Both implementations succeed and emit one array of the same length.
     build_rejected(project, env, "update-mutant")
-    result = subprocess.run([project / "update-mutant", "-c", "(.[0],.[1]) |= empty"],
+    result = subprocess.run([project / "update-mutant", "-c", ".[1] |= empty"],
                             input=b"[10,20,30,40]\n", capture_output=True, cwd=project, env=env, timeout=10)
-    if (result.returncode, result.stdout, result.stderr) != (0, b"[30,40]\n", b""):
+    if (result.returncode, result.stdout, result.stderr) != (0, b"[20,30,40]\n", b""):
         raise ValueError(f"expected the shifted edit to delete the previous slot: {result}")
 
 

@@ -256,10 +256,14 @@ class Bindings(unittest.TestCase):
         source = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
         inputs = {p: (ROOT / p).read_bytes() for p in sc.INPUTS}
         rules = sc.inventory(inputs, source)
-        for key in (*sc.COMPOSITIONS, "jq.map", "jq.update", "rjaq.stream", "rjaq.planner"):
+        self.assertFalse(rules["jq.update"].full)
+        self.assertIsNotNone(rules["jq.update"].binding)
+        for key in (*sc.COMPOSITIONS, "jq.map", "rjaq.stream", "rjaq.planner"):
             self.assertTrue(rules[key].full)
         for file, old, new in [
-            (sc.REPLAY, r"b'[0,1,2]\n', b'[2,2]\n'", r"b'[0,1,2]\n', b'[2]\n'"),
+            (sc.REPLAY, r"b'[0,1,2]\n', b'[1,2]\n'", r"b'[0,1,2]\n', b'[2,2]\n'"),
+            (sc.RULES, '"partial": {\n        "file": "src/eval/update.rt"',
+             '"proof": {\n        "file": "src/eval/update.rt"'),
             ("src/planner.rt", "ensures path_default", "ensures ignored"),
             ("src/planner.rt", "if !constant_default(right)", "if false"),
             ("src/planner.rt", "Some(keys) => Input::Path(keys)", "Some(_) => Input::Records"),
@@ -587,6 +591,7 @@ class Bindings(unittest.TestCase):
         for path, old, new in [
             ("src/eval.rt", "update::assign(*kind, place, rhs, input, env, emit)", "Ok(())"),
             (sc.UPDATE_PATH, "eval(rhs, v, env, out)", "eval(rhs, input, env, out)"),
+            (sc.UPDATE_PATH, "edits::remove(current, paths, env, emit)", "emit(&current)"),
             (sc.UPDATE_PATH, "apply(right, current, env, change, emit)", "apply(right, input, env, change, emit)"),
             (sc.UPDATE_PATH, "paths::prepare(base, path, input, env)?", "paths::prepare(base, path, input, env)"),
             (sc.UPDATE_PATH, "steps(path, keys, old.as_ref().unwrap_or(child)", "steps(path, keys, child"),
@@ -623,7 +628,16 @@ class Bindings(unittest.TestCase):
         sources = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
         inputs = {p: (ROOT / p).read_bytes() for p in sc.INPUTS}
         old = sc.inventory(inputs, sources)
-        self.assertTrue(old["jq.update"].full)
+        self.assertFalse(old["jq.update"].full)
+        self.assertIsNotNone(old["jq.update"].binding)
+        expected, changed = sc.jq_transition()
+        key = "jq.update"
+        self.assertEqual(len(expected[key]), 15)
+        originals = [case for rule, case in changed if rule == key]
+        self.assertEqual(len(originals), 8)
+        self.assertTrue(sc.retained_examples(key, originals, old[key].examples))
+        self.assertFalse(sc.retained_examples(key, originals, old[key].examples[:-1]))
+        self.assertFalse(sc.retained_examples(key, [("empty", b"", b"")], old[key].examples))
         for path, before, after in [
             (sc.SPECS, "take i xs ++ drop (suc i) xs", "take i xs ++ drop i xs"),
             (sc.SPECS, "editView view (Some y) = Some (view y)", "editView view (Some y) = None"),

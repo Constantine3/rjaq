@@ -3,6 +3,8 @@
 import argparse
 import ast
 from dataclasses import dataclass
+from functools import cache
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -1005,7 +1007,57 @@ def check_update_witnesses(bridge):
         ), f"jq.update needs the visits and exact final array for {name}")
 
 
-def check_update_route(declarations):
+@cache
+def jq_transition():
+    """Account for the one switch from archived rjaq output to the jq oracle.
+
+    Freeze full commands and both observations. A later case cannot broaden
+    the exception or turn a jq regression into a change of expectation.
+    """
+    data = ROOT / "tests/jq"
+    cases = b"".join((data / "cases.jsonl").read_bytes().splitlines(keepends=True)[:1190])
+    audit = (data / "audit.json").read_bytes()
+    require(hashlib.sha256(cases).hexdigest() == "d8d6f1d52ada8ad14a64f5a24d542ff2b91ee79247740be1522ccc8e0496c359"
+            and hashlib.sha256(audit).hexdigest() == "6117bd4fc5ea0678ca1dcec61ec95e4ee5f3bf287d8312358bea1d508031f88a",
+            "changed jq compatibility transition evidence")
+    history = json.loads(audit)["model"]
+    oracles, changes = {}, {}
+    for name, flags, query, raw, target in map(json.loads, cases.splitlines()):
+        key, _, _ = name.partition("/")
+        if key != "jq.update" or name not in history:
+            continue
+
+        def example(observation):
+            status, out, err = observation
+            return query, raw.encode(), out.encode(), flags, status, err.encode()
+
+        new = example(target)
+        oracles.setdefault(key, set()).add(new)
+        old = example(history[name]["rjaq"])
+        if old != new:
+            changes[key, old] = new
+    return oracles, changes
+
+
+def full_case(case):
+    return case if len(case) == 6 else (*case, "-c", 0, b"")
+
+
+def check_oracle(key, examples):
+    require(jq_transition()[0][key] <= set(map(full_case, examples)),
+            f"{key} needs all pinned jq counterexamples")
+
+
+def retained_examples(key, old, new):
+    missing = set(old) - set(new)
+    if not missing:
+        return True
+    changes = jq_transition()[1]
+    present = set(map(full_case, new))
+    return all(changes.get((key, full_case(case))) in present for case in missing)
+
+
+def check_update_route(declarations, *, pathless=False):
     # Bind the fixed-index arm to the checked step, including its continuation.
     path = UPDATE_PATH
     dispatch(declarations, "src/eval.rt", "eval",
@@ -1020,11 +1072,28 @@ def check_update_route(declarations):
     update = tuple(rt.tokens("if matches!(kind, Assign::Update)"))
     special = tuple(rt.tokens('if let Expr::Call(name, args) = place && name == "getpath" &&'))
     fallback = tuple(rt.tokens("return apply(place, input, env, &mut |v, out| eval(rhs, v, env, out), emit, );"))
-    require(assign[1:5] == update and assign[5][1:1 + len(special)] == special
-            and assign[5][-1 - len(fallback):-1] == fallback and assign[5].count(";") == 1
-            and assign[5][-2 - len(fallback)][0] == "{"
-            and sum(isinstance(t, tuple) and t[0] == "{" for t in assign[5][1:-1]) == 1,
+    # The old comma route applied deletions to a shrinking root. Only a
+    # historical snapshot may use it as evidence for the sequence model.
+    direct = tuple(rt.tokens("""
+        if let Expr::Path(base, steps) = place && matches!(base.as_ref(), Expr::Id)
+            && let [Step { lookup: Lookup::Index(Expr::Literal(key @ Value::Int(i))), .. }] = steps.as_slice()
+            && let Value::Array(xs) = input && paths::offset(xs.len(), *i).is_some()
+        {
+            return indexed(input, key, false, env, &|v, out| eval(rhs, v, env, out), emit);
+        }
+        if matches!(place, Expr::Id | Expr::Comma(_, _) | Expr::Path(_, _))
+    """))
+    arm = assign[5]
+    require(assign[1:5] == update and arm[1:1 + len(special)] == special
+            and arm[-1 - len(fallback):-1] == fallback and arm.count(";") == 1,
             "jq.update needs the actual |= assignment and its RHS")
+    before = arm[1:-1 - len(fallback)]
+    if not pathless:
+        require(before[-1 - len(direct):-1] == direct and calls(before[-1], "trace")
+                and calls(before[-1], "remove"), "jq.update needs a single-slot route and deferred deletions")
+        before = before[:-1 - len(direct)]
+    require(before[-1][0] == "{" and sum(isinstance(t, tuple) and t[0] == "{" for t in before) == 1,
+            "unexpected dispatch before the indexed update")
     dispatch(declarations, path, "apply", "Expr::Id => change(input, emit),", subject="place")
     dispatch(declarations, path, "apply", """
         Expr::Comma(l, r) => apply(l, input, env, change, &mut |v| {
@@ -1087,7 +1156,7 @@ def check_update_route(declarations):
     }""")[0], "jq.update must stop on the first result and preserve unrelated signals")
 
 
-def check_update(binding, declarations, test, clause, proof, examples, bridge, model, specs):
+def check_update(binding, declarations, test, clause, proof, examples, bridge, model, specs, *, pathless):
     guarantee = """{
         (current : T) × (choice : Result (Option T) E) × HasAt items index current ×
         F-FnMut.post visit.old (record { now = current }) choice visit.new ×
@@ -1106,7 +1175,7 @@ def check_update(binding, declarations, test, clause, proof, examples, bridge, m
             and clause == rt.tokens(guarantee)[0], "jq.update needs the pathless edit contract")
     require(test.module == "rjaq::eval::update" and test.test == "fixed_edits_compose_on_the_current_array"
             and calls(test.body, "run_cli"), "jq.update needs a native regression through the evaluator")
-    check_update_route(declarations)
+    check_update_route(declarations, pathless=pathless)
     check_update_witnesses(bridge)
     require("let complete : update xs (i ∷ rest) choose ≡ some final" in proof
             and "trace-update next rest choose final tail" in proof
@@ -1121,11 +1190,8 @@ def check_update(binding, declarations, test, clause, proof, examples, bridge, m
             and any(b.startswith("eval-update-first_result-returns-clause-capture g it = ")
                     and "it.args.slot.new ≡ firstChoice (it.args.value ∷ [])" in b for b in bridge),
             "jq.update needs both directions of the trace proof and first-result capture")
-    require(all((query, b"[10,20,30,40]\n", out) in examples for query, out in [
-        ("(.[0],.[1]) |= empty", b"[20,40]\n"), ("(.[1],.[0]) |= empty", b"[30,40]\n"),
-        ("(.[0],.[0]) |= empty", b"[30,40]\n"), ("(.[0],.[0]) |= .+1", b"[12,20,30,40]\n"),
-    ]) and ("(.[0],.[0]) |= if . == 0 then empty else .+1 end", b"[0,1,2]\n", b"[2,2]\n") in examples,
-            "jq.update needs ordered deletion, repeated deletion and repeated replacement")
+    if not pathless:
+        check_oracle("jq.update", examples)
     return (tuple(definition(model, name, r" .*: .+", equations=True)
                   for name in ("editAt", "replaceHead", "firstChoice"))
             + tuple(definition(specs, name, r" .*: .+", equations=True)
@@ -1421,7 +1487,7 @@ def proof_binding(key, binding, declarations, native, model, bridge, examples, d
                     bridge, model, native, sources, previous=previous)
     if key == "jq.update":
         reference += check_update(binding, declarations, item, matches[0], proof, examples,
-                                  bridge, model, blocks(data[SPECS]))
+                                  bridge, model, blocks(data[SPECS]), pathless=previous)
     if key == "rjaq.stream":
         reference += check_stream(binding, declarations, item, matches[0], reference[1],
                                   proof, examples, bridge, blocks(data[SPECS]), native)
@@ -1477,8 +1543,10 @@ def inventory(data, sources, *, previous=False):
             continue
         binding = rule.binding
         require(rule.examples, f"{key} missing CLI counterexample")
+        if key == "jq.update":
+            require(previous or not rule.full, "jq.update proves an isolated slot, not deferred deletions")
         rule.evidence = proof_binding(key, binding, declarations, native, model, bridge, rule.examples, data, sources,
-                                      previous=previous)
+                                      previous=previous and (key != "jq.update" or rule.full))
         target = (binding["file"], binding["function"], binding["clause"])
         require(target not in targets, f"{key} reuses the same production postcondition")
         targets.add(target)
@@ -1505,16 +1573,22 @@ def compare(before, after):
     print("Semantic candidates: " + change, flush=True)
     if before is None:
         return change
+    retained = old_count
     for key, old in before.items():
         require(key in after, f"removed semantic rule {key}")
         new = after[key]
         require(old.reference == new.reference, f"{key} changed source reference")
         if old.binding:
-            require(new.binding == old.binding and (new.full or not old.full), f"{key} lost proof binding")
+            narrowed = key == "jq.update" and old.full and not new.full
+            if narrowed:
+                check_oracle(key, new.examples)
+                retained -= 1
+            require(new.binding == old.binding and (new.full or not old.full or narrowed),
+                    f"{key} lost proof binding")
             require(new.evidence[:2] == old.evidence[:2], f"{key} changed clause or model")
-            require(old.evidence[2] <= new.evidence[2] and set(old.examples) <= set(new.examples),
+            require(old.evidence[2] <= new.evidence[2] and retained_examples(key, old.examples, new.examples),
                     f"{key} lost regression evidence")
-    require(count(after) * len(before) >= count(before) * len(after), "semantic coverage decreased")
+    require(new_count * len(before) >= retained * len(after), "semantic coverage decreased")
     return change
 
 
