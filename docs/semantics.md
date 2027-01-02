@@ -638,6 +638,24 @@ consumer and final rendering, including their failure behavior. It does
 not prove parsing, eligibility, allocation, I/O or the reduction itself.
 This is a local optimization obligation with no added language-rule credit.
 
+### Keeping the last maximum
+
+For `-s 'max_by(.duration_ms) | {request_id,duration_ms}'` and other fixed
+keys, compare the candidate key with the current winner as in the ordinary
+evaluator. The [production vote](../src/aggregate/winner.rt) satisfies
+`MaxVote`, including the first candidate and the **last** tied maximum.
+`max-equivalent` proves that storing just the winner produces the same
+result as reading every key first. It quantifies over all sequences of
+successfully ranked rows and key errors, arbitrary comparisons and the
+final projection. Empty input passes null to the original tail. A losing
+row never evaluates the tail. Reversing the tie rule fails the proof.
+
+This argument assumes equivalent key reads and comparison, as well as
+the serial and publication conditions above. The
+[whole-record tests](../src/planner/tests/reference.rt) exercise nested
+projections, duplicate keys, diagnostic priority and a tail which emits
+a result before failing. Optional and multi-key generators stay ordinary.
+
 ## Verification boundary
 
 A rule earns one point only when a checked AnTT proof relates its real production path

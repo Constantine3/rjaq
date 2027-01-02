@@ -8,6 +8,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- For `-s 'max_by(.duration_ms) | {request_id,duration_ms}'`, retain the
+  current winner and evaluate the original projection once. Ties keep the
+  last row. Empty input passes null to the projection.
+
 - Stream `-s 'map(select(.level=="error")) | group_by(.tool) | map(length)'`
   and similar single-result predicates before grouping. Skipped rows do not
   consume group slots. Group limits and external sorting are available.

@@ -8,6 +8,7 @@ mod failure;
 pub(crate) use failure::Failure;
 mod groups;
 mod ordered;
+pub(crate) use ordered::maximum;
 mod pipeline;
 pub(crate) use pipeline::ResultSet;
 mod spill;
@@ -381,6 +382,12 @@ impl Plan {
     pub(crate) fn read_slurp<R: std::io::Read + Drop>(
         &mut self, input: &mut crate::json::Stream<R>,
     ) -> Result<(), cli::Failure> {
+        if let Kind::Best(choice) = &self.spec.kind {
+            let mut best = Box::new(winner::Winner::new(choice.clone()));
+            let (_, outcome) = self.scan(input, false, &mut |row| best.push(row).map_err(Failure::from))?;
+            self.progress = Some(Progress { state: State::Best(best), map_error: outcome.err().map(Box::new) });
+            return Ok(());
+        }
         if self.spec.test.is_some() && let Kind::Groups(g) = &self.spec.kind {
             let mut groups = Box::new(g.start());
             let (_, outcome) = self.scan(input, false, &mut |row| g.push(&mut groups, row))?;
