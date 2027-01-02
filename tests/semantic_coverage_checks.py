@@ -730,6 +730,7 @@ class Controls(unittest.TestCase):
             ("publish", "output-batch-settle-returns-clause-outcome"),
             ("files", "file_jobs-next-returns-clause-order"),
             ("jobs", "file_jobs-combine-returns-clause-turn"),
+            ("channel", "file_jobs-window-coalesce-returns-clause-channel"),
             ("comma", "eval-eval_comma-returns-clause-comma"),
             ("pipe", "eval-pipe_step-returns-clause-dispatch"),
             ("reduce", "eval-fold-reduce_turn-returns-clause-advance"),

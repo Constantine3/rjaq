@@ -175,7 +175,16 @@ def main():
     extra = {}
     if args.file_jobs:
         extra = dict(cpus=cpus, options={"two": ["--jobs", "2"], "four": ["--jobs", "4"]})
-        sides.update(two=sides["after"], four=sides["after"])
+        previous = subprocess.run([sides["before"][0], "--capabilities"], check=True,
+                                  capture_output=True, timeout=10)
+        if "--jobs" in json.loads(previous.stdout)["options"]:
+            sides["old_two"] = sides["before"]
+            extra["options"]["old_two"] = ["--jobs", "2"]
+        sides["two"] = sides["after"]
+        if "old_two" in sides:
+            sides["old_four"] = sides["before"]
+            extra["options"]["old_four"] = ["--jobs", "4"]
+        sides["four"] = sides["after"]
     else:
         extra["cpu"] = cpus[0]
     record(kind="paired", workload=args.workload, utc=datetime.now(UTC).isoformat(), **extra,

@@ -172,6 +172,7 @@ src/file_jobs.rt	combine	0	1	1	c0c0eda6beaae44c500504302dd9b4bf90d6d8b497802ec9b
 src/file_jobs.rt	next	0	1	0	c9840d8fdd6b3419c5c1db354191e4a51d83e8021913d6d2915adf78070e879d
 src/file_jobs.rt	width	0	2	0	ba30d8f8f0f9314b05db272db2b5992cc03a4c7f05456a1a34f7a160d98ec439
 src/file_jobs/window.rt	allowance	0	2	1	eacdc65af808ede1175cbb7c5169fe1d16f14612cf9f4ee46b072b4c4b8004ba
+src/file_jobs/window.rt	coalesce	0	3	0	c467cd2ca8f6c8ece96f24ee3f6eec2a4328cf1a9a73fb8a93e5a1b100124d8e
 src/file_jobs/window.rt	detach	0	1	0	4fcd7607b404d0652f7d858b857d7101d4d790074ceb3f18d3f71425fd6262de
 src/file_jobs/window.rt	enqueue	0	1	0	4f6fadd67b02731b71bbd09cb252a27520f412f70b91bf8e404ca9de7b3c6971
 src/index.rt	clamp	0	5	1	6cc0d84f44f75f85dc37a0f415c1c4c8b99d49e744b663c28c2275a0d1659aeb

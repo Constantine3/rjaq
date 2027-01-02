@@ -8,6 +8,9 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- Coalesce adjacent output on the same stream inside a file queue to
+  avoid stalling workers on short records. Keep diagnostics in order.
+
 - Add [`--jobs N`](docs/scripting.md#parallel-files) for independent local
   JSON files. The default remains one job. Remove the former `--threads`
   option from scripts and opt in only for immutable, separate exports.

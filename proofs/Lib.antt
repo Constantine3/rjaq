@@ -18,6 +18,7 @@ from Rattle.rjaq.crate.needs use output-batch-settle-returns-clause-outcome-goal
 from Rattle.rjaq.specs use Published
 from Rattle.rjaq.specs use FileTurn, Front
 from Rattle.rjaq.crate.needs use file_jobs-combine-returns-clause-turn-goal, file_jobs-next-returns-clause-order-goal
+from Rattle.rjaq.crate.needs use file_jobs-window-coalesce-returns-clause-channel-goal
 from Prim.Native.Nat use min, ◌<◌
 from RattleGenerated.Prelude use usize_bits
 from Rattle.core.specs.Traits.Iterator use Enumerating, Yields, Lifted, SkipsThenYields
@@ -3330,3 +3331,6 @@ mod _ {A E : Type 0}
               (empty-file p c) (emitted-file p c) (λ yes. rw yes refl) (λ no. rw no refl) in
       files-equivalent (prefix ++ immediate-bytes parts) (status p c, file-failed bad b) xs
           (rw (same, ordered-output {T = ℤ} {E = E} [] parts) at (more (status p c, file-failed bad b) move))
+
+pub file_jobs-window-coalesce-returns-clause-channel {𝓁} : file_jobs-window-coalesce-returns-clause-channel-goal {𝓁}
+file_jobs-window-coalesce-returns-clause-channel it = grind_qf

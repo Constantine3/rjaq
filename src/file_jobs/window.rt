@@ -50,6 +50,19 @@ fn enqueue<T: Drop>(parts: &mut Vec<T>, part: T)
     parts.push(part);
 }
 
+// Frequent input refills can produce just a few output bytes. Count
+// changes of destination, not individual writes, toward the part limit.
+#[inline]
+fn coalesce(part: &mut (bool, Vec<u8>), diagnostic: bool, bytes: &[u8]) -> bool
+    ensures channel { part.new.0 ≡ part.old.0 × (result ≡ true ↔ part.old.0 ≡ diagnostic) }
+    ensures suffix { result ≡ true → part.new.1 ≡ part.old.1 ++ bytes.now }
+    ensures separate { result ≡ false → part.new ≡ part.old }
+{
+    if part.0 != diagnostic { return false; }
+    part.1.extend_from_bytes(bytes);
+    true
+}
+
 #[inline]
 fn detach<T: Drop>(parts: &mut Vec<T>) -> Vec<T>
     ensures all { result ≡ parts.old × parts.new ≡ [] }
@@ -112,13 +125,38 @@ impl Write for Sender {
         if state.cancelled { return Err(io::Error::other("earlier file stopped the query")); }
         let count = allowance(state.bytes, bytes.len());
         if let Some(data) = bytes.get(..count) {
-            enqueue(&mut state.parts, (self.diagnostic, data.to_vec()));
+            let wake = state.parts.is_empty();
+            if !state.parts.last_mut().is_some_and(|part| coalesce(part, self.diagnostic, data)) {
+                enqueue(&mut state.parts, (self.diagnostic, data.to_vec()));
+            }
             state.bytes = state.bytes.saturating_add(count);
-            self.window.changed.notify_all();
+            if wake { self.window.changed.notify_all(); }
             return Ok(count);
         }
         Err(io::Error::other("invalid file queue length"))
     }
 
     fn flush(&mut self) -> io::Result<()> { Ok(()) }
+}
+
+#[test]
+fn small_flushes_preserve_interleaved_channels() {
+    let mut sender = Sender::new();
+    for _ in 0..63 {
+        sender.write_all(b"ok").unwrap();
+        sender.flush().unwrap();
+    }
+    {
+        let state = sender.window.buffer.lock();
+        assert_eq!(state.parts.len(), 1);
+        assert_eq!(state.bytes, 126);
+    }
+    sender.diagnostics().write_all(b"line 63").unwrap();
+    sender.diagnostics().write_all(b"\n").unwrap();
+    sender.write_all(b"next").unwrap();
+    let state = sender.window.buffer.lock();
+    assert_eq!(state.parts.len(), 3);
+    assert_eq!(state.bytes, 138);
+    assert_eq!(state.parts.get(1), Some(&(true, b"line 63\n".to_vec())));
+    assert_eq!(state.parts.last(), Some(&(false, b"next".to_vec())));
 }

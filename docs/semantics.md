@@ -622,6 +622,9 @@ For each file take an ordered trace of tagged stdout and stderr fragments
 and a final status or terminal error. A file can fail after emitting a prefix.
 The [window](../src/file_jobs/window.rt) proves one tail append, a whole
 ordered drain that clears the queue, and the per-queue byte allowance.
+`coalesce` can only append to the most recent fragment on the same
+channel. It preserves the prefix exactly and leaves the other channel
+untouched. The `local.channel/mixed-streams` control lets a diagnostic enter stdout.
 `next` takes the first pending file. `combine` keeps the previous last
 result on status 4, latches recoverable failures and propagates a fatal
 error. [`files-equivalent`](../proofs/Lib.antt) proves by induction that
