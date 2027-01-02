@@ -593,7 +593,8 @@ pub(crate) fn run_value(bytes: &[u8]) -> Result<Value, String> {
 
 /// Read one value from an extended JSON stream. Offsets count bytes.
 pub fn parse_next(text: &str, pos: &mut usize) -> Result<Option<Value>, String> {
-    let mut reader = Reader::new(text.as_bytes(), *pos, Syntax::Input);
+    let start = if *pos == 0 && text.as_bytes().starts_with(BOM) { BOM.len() } else { *pos };
+    let mut reader = Reader::new(text.as_bytes(), start, Syntax::Input);
     let value = reader.next(false, Keep::All)?;
     *pos = reader.pos;
     Ok(value)
@@ -614,6 +615,7 @@ impl<'a> Embedded<'a> {
     }
 
     pub fn read(&mut self) -> Result<Option<Value>, String> {
+        if self.0.pos == 0 && self.0.text.starts_with(BOM) { self.0.advance(BOM.len()); }
         self.0.next(false, Keep::All)
     }
 }
@@ -715,6 +717,97 @@ fn diagnostic_origins_distinguish_embedded_and_record_input() {
     }
     let mut pos = 0;
     assert!(matches!(literal("trX", &mut pos), Err(e) if e == "invalid JSON literal at byte 2"));
+}
+
+// JSON exports may carry one UTF-8 BOM per file. Strip it below the
+// reader shared by -s and inputs, before any JSONL or event framing.
+// A partial prefix is buffered only when the first read splits the BOM.
+#[derive(Drop)]
+pub(crate) struct Document<R: Read + Drop> {
+    inner: R,
+    first: bool,
+    pending: Vec<u8>,
+}
+
+impl<R: Read + Drop> Document<R> {
+    pub(crate) fn new(inner: R, json: bool) -> Self
+        ensures source { result.inner ≡ inner }
+        ensures initial { result.first ≡ json × result.pending ≡ [] }
+    {
+        Self { inner, first: json, pending: Vec::new() }
+    }
+}
+
+const BOM: &[u8] = b"\xef\xbb\xbf";
+
+impl<R: Read + Drop> Read for Document<R> {
+    #[unconfined]
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if out.is_empty() { return Ok(0); }
+        if self.first && self.pending.is_empty() {
+            let n = self.inner.read(out)?;
+            let Some(bytes) = out.get(..n) else {
+                return Err(std::io::Error::other("invalid input length"));
+            };
+            if n == 0 || !BOM.starts_with(bytes) {
+                self.first = false;
+                if n > BOM.len() && bytes.starts_with(BOM) {
+                    out.copy_within(BOM.len()..n, 0);
+                    return Ok(n - BOM.len());
+                }
+                return Ok(n);
+            }
+            self.pending.extend_from_slice(bytes);
+        }
+        if self.first {
+            while self.pending.len() < BOM.len() && BOM.starts_with(&self.pending) {
+                let mut byte = [0u8];
+                if self.inner.read(&mut byte)? == 0 { break; }
+                self.pending.push(byte[0]);
+            }
+            self.first = false;
+            if self.pending == BOM { self.pending.clear(); }
+        }
+        // An incomplete or mismatching prefix belongs to the input.
+        // Replay it verbatim even if the caller reads one byte at a time.
+        if !self.pending.is_empty() {
+            let n = self.pending.as_slice().read(out)?;
+            self.pending.drain(..n);
+            return Ok(n);
+        }
+        self.inner.read(out)
+    }
+}
+
+#[test]
+#[unconfined]
+fn document_prefix_crosses_reads_without_losing_malformed_bytes() {
+    use std::io::Cursor;
+    for bytes in ["", "1", "\u{feff}", "\u{feff}1", " \u{feff}", "\u{feff}\u{feff}"] {
+        for json in [true, false] {
+            let input = bytes.as_bytes();
+            let want = if json { input.strip_prefix(BOM).unwrap_or(input) } else { input };
+            for size in 1..=8 {
+                let mut r = Document::new(Cursor::new(input.to_vec()), json);
+                assert!(matches!(r.read(&mut []), Ok(0)));
+                let mut out = Vec::new();
+                let mut buf = vec![0u8; size];
+                loop {
+                    let n = r.read(&mut buf).unwrap();
+                    if n == 0 { break; }
+                    out.extend_from_slice(buf.get(..n).unwrap());
+                }
+                assert_eq!(out, want);
+            }
+        }
+    }
+    for input in [b"\xef".as_slice(), b"\xef\xbb", b"\xef0", b"\xef\xbb0"] {
+        let mut r = Document::new(Cursor::new(input.to_vec()), true);
+        let mut out = Vec::new();
+        let mut buf = [0u8; 1];
+        while r.read(&mut buf).unwrap() != 0 { out.push(buf[0]); }
+        assert_eq!(out, input);
+    }
 }
 
 // In-memory literals and streaming input share one grammar. Borrow the

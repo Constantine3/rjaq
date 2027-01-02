@@ -183,6 +183,7 @@ src/index.rt	increment	0	4	1	442c4b976d3ab3b132bebe336cb8c0a381b972e420c83b1dee4
 src/index.rt	offset	0	6	1	438754759e1ad05aba334916ff1a66839adf649d5d9bd9f8396f6882d76c317a
 src/json.rt	event	0	1	0	cdd4d832fa2ca13bc86d36202f32a38aa9c3e81f0abce78fb4983d87d01f9135
 src/json.rt	impl < 'a > Embedded < 'a >::new	0	3	0	671e23992b2c797600e45b5b5dff0f5b87247f808f2f9c03a0f46a9d7e63c417
+src/json.rt	impl < R : Read + Drop > Document < R >::new	0	2	0	8024f8ecd59cd4409e6b49fe49cd3ebb44604a8446654a8fb1f8ae6fb1cbea66
 src/json.rt	impl < R : Read + Drop > Stream < R >::new	0	4	0	be74122879d51f0ac6840792e7df6f07b679eb92edd9921797b071e160babe69
 src/json.rt	impl < S : Source > Reader < S >::embedded	0	1	1	d47926cc7186e81c279845412ca5d5312e058058f65515ec5b28cbfed799ff06
 src/json.rt	impl < S : Source > Reader < S >::new	0	7	0	3a0f4bb8f3e92afab79f6f6994451e3eeb92c8e22441f5cb5b65cd4a1b979a66
