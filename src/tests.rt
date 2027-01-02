@@ -2275,6 +2275,18 @@ fn delimited_input_infers_only_complete_numeric_tokens() {
 
 #[test]
 #[unconfined]
+fn templates_evaluate_the_right_substitution_first() {
+    check(
+        r#"[ "雪\((1,2)):\(("a","b"))!" ]"#, "null",
+        &[r#"["雪1:a!","雪2:a!","雪1:b!","雪2:b!"]"#],
+    );
+    check(r#"try "\(error(1))\(error(2))" catch ."#, "null", &["2"]);
+    check(r#"try "\(empty)\(error(3))" catch ."#, "null", &["3"]);
+    check(r#"[try "\(error(4))\(empty)" catch .]"#, "null", &["[]"]);
+}
+
+#[test]
+#[unconfined]
 fn errors_need_a_partner_in_a_cartesian_product() {
     for filter in [
         r#"[try (error("L") + select(false)) catch .]"#,
@@ -2296,6 +2308,11 @@ fn errors_need_a_partner_in_a_cartesian_product() {
 #[test]
 #[unconfined]
 fn encoded_template_parts_can_split_a_code_point() {
+    check(
+        r#"try @urid "\(.[0])\(.[1])" catch ."#,
+        r#"["%C3","%a9%00%25+"]"#,
+        &[r#""string (\"%a9%00%25+\") is not a valid uri encoding""#],
+    );
     check(
         r#"try @urid "\(.[0])\(.[1])" catch ."#,
         r#"["%C3","ok"]"#,

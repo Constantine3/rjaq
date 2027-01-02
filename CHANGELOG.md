@@ -8,6 +8,12 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking** — string interpolations now evaluate substitutions from
+  right to left, like jq. To consume inputs in written order, bind them
+  first, for example `input as $a | input as $b | "\($a):\($b)"`.
+  Suspended substitutions share the 256-frame recursion limit. Build
+  larger strings with `map(tostring) | join("")`.
+
 - **Breaking** — `@urid` and `format("urid")` now reject malformed escapes
   and invalid UTF-8. Catch bad fields with `try @urid catch .` or use
   `decode_uri` to keep arbitrary bytes and pass through incomplete escapes.

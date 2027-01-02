@@ -912,6 +912,8 @@ impl Lexer<'_> {
                     break;
                 }
                 self.advance(1);
+                // User formatters may lower to a chain of binary additions.
+                guard(depth.saturating_add(parts.len() / 2))?;
                 let expr = self.term(deeper(depth))?;
                 self.expect(b')')?;
                 parts.push(expr);
