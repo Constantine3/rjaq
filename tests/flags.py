@@ -220,7 +220,8 @@ class Flags(unittest.TestCase):
             self.check(["-nce", "(" + label + "),input"], b"7\n8\n", b"11\n8\n")
 
         self.check(["-nce", "label $o | 11, (empty + halt),42"], b"", b"11\n")
-        for op in ["(break $o) + empty", "halt + empty", "halt + input"]:
+        self.check(["-nce", "label $o | 11, (halt + input),42"], b"", b"11\n", 5)
+        for op in ["(break $o) + empty", "halt + empty"]:
             self.check(["-nce", "label $o | 11, (" + op + "),42"], b"", b"11\n42\n")
         self.check(["-nce", 'label $o | 11, ((break $o) + error("cancel")),42'], b"", b"11\n", 5)
         for op, caught in [("input + halt", b""), ("{a:[input],b:[halt]}", b"99\n")]:
@@ -3190,7 +3191,7 @@ class Flags(unittest.TestCase):
             self.check([*args, 'try inputs catch "caught"'], data, b'"caught"\n')
         self.check(["-nc", "--from", "yaml", "input"], b"1\n---\n[*unknown]", b"1\n")
         self.check(["-nc", "try inputs catch 0"], b"1 2 bad", b"1\n2\n0\n")
-        self.check(["-nc", '(try input catch "caught"), input'], b"bad", b'"caught"\n')
+        self.check(["-nc", '(try input catch "caught"), input'], b"bad", b'"caught"\n', 5)
         self.check(["-nc", "--from", "yaml", "1"], b"\xff", status=2)
 
     def test_fromjson_bytes(self):

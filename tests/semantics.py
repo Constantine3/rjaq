@@ -120,7 +120,6 @@ def cases():
         ("[limit(3; . | recurse(repeat(1)))]", [None, 1, 1]),
         ("[limit(0;error)]", []),
         ("[nth(-1;4,5,6)]", [4]),
-        ("[input,inputs,1]", [1]),
         ("[1,2] | [path(first),path(last),path(nth(0))]", [[0], [-1], [0]]),
         ("[null,2] | [path(.[] // .)]", [[0], [1]]),
         ("{a:1} | path(.b // .a)", ["a"]),
@@ -147,6 +146,7 @@ def jq_cases():
     obj = {"x": 1, "y": 2}
     for code, expected in [
         ("[1,2] | [foreach .[] as $x (0; .+$x, .-$x)]", [1, -1, 1, -3]),
+        ("try [input,inputs,1] catch .", "break"),
         ("[delpaths([[]])]", [None]),
         ("try delpaths([[],3]) catch .", "Path must be specified as array, not number"),
         ('try delpaths({a:["x"]}) catch .', "Paths must be specified as an array"),
@@ -205,6 +205,7 @@ if __name__ == "__main__":
     check(args.program, groups)
     if args.reference:
         check(args.reference, groups)
+        check(args.reference, {"[input,inputs,1]": [(None, [1])]})
     specific = defaultdict(list)
     for code, value, expected in jq_cases():
         specific[code].append((value, expected))

@@ -1450,10 +1450,21 @@ class AgentCLI(unittest.TestCase):
     def test_fold_prefetch_order_and_laziness(self):
         for op in ("reduce", "foreach"):
             query = f"{op} input as $r (input; [.,$r])"
-            for code, data, expected in [
+            for code, data, prefix in [
                 (query, b"", b""),
+                (f"{op} input as $r (inputs; [.,$r])", b"1 2 3\n", b"[1,2]\n"),
+            ]:
+                for program in filter(None, [self.program, self.jq]):
+                    with self.subTest(program=program, code=code, data=data):
+                        p = run(program, ["-nc", code], data)
+                        self.assertEqual((p.returncode, p.stdout), (5, prefix))
+                        self.assertTrue(p.stderr.endswith(b"): break\n"), p.stderr)
+                p = run(self.program, ["--json-errors", "-nc", code], data)
+                event = json.loads(p.stderr)
+                self.assertEqual((p.returncode, p.stdout, event["category"], event["message"]),
+                                 (5, prefix, "evaluation", "break"))
+            for code, data, expected in [
                 (query, b"1\n2\n", b"[1,2]\n"),
-                (f"{op} input as $r (inputs; [.,$r])", b"1 2 3", b"[1,2]\n3\n" if op == "reduce" else b"[1,2]\n"),
                 (f'try ({query}) catch "caught"', b"[1,]", b'"caught"\n'),
                 (f"def input: 7; {query}", b"[1,]", b"[7,7]\n"),
                 (f"{op} inputs as $r (empty; .)", b"[1,]", b""),

@@ -317,10 +317,7 @@ pub(super) fn builtin(
                 None => emit(&Value::Str("<stdin>".to_string())),
             }
         }
-        ("input", 0) => match env.next_input()? {
-            Some(v) => emit(&v),
-            None => Ok(()),
-        },
+        ("input", 0) => emit(&env.next_input()?.ok_or_else(|| "break".to_string())?),
         ("inputs", 0) => {
             while let Some(v) = env.next_input()? {
                 emit(&v)?;

@@ -8,6 +8,11 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking fix**. `input` past the last record raises `"break"`
+  (status 5 if uncaught). Use `inputs` to consume the remaining
+  records, or `try input catch if . == "break" then empty else error end`
+  for one optional read that preserves other failures.
+
 - **Breaking fix**. Arithmetic and comparison operators now run the
   right operand first, including reads, errors and early stops.
   `[(1,2) + (10,20)]` yields `[11,12,21,22]`. Bind the left side
