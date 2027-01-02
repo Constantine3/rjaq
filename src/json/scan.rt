@@ -1,0 +1,79 @@
+//! JSON input strings. A lane flags a control byte, quote or backslash.
+//! Stop before the first such byte, leaving escapes, UTF-8 and errors
+//! to the ordinary decoder. Every load stays within the current buffer.
+use std::simd::{Simd, cmp::{SimdPartialEq, SimdPartialOrd}};
+
+#[inline]
+#[total]
+fn mask_index(chunk: &[u8; 16]) -> Option<usize>
+    ensures mask { result ≡ specs.VectorStop chunk.now }
+    ensures inside { (lane : ℕ) → result ≡ Some lane → lane < 16 }
+{
+    let bytes = Simd::<u8, 16>::from_array(*chunk);
+    let stops = bytes.simd_lt(Simd::splat(32))
+        | bytes.simd_eq(Simd::splat(b'"'))
+        | bytes.simd_eq(Simd::splat(b'\\'));
+    stops.first_set()
+}
+
+#[inline]
+#[total]
+fn first(chunk: &[u8; 16]) -> Option<usize>
+    ensures scalar { specs.StringBlock chunk.now result }
+    ensures inside { (lane : ℕ) → result ≡ Some lane → lane < 16 }
+{
+    mask_index(chunk)
+}
+
+#[inline]
+#[total]
+fn special(byte: u8) -> bool
+    ensures edge { result ≡ specs.StringStop byte }
+{
+    byte < 32 || byte == b'"' || byte == b'\\'
+}
+
+#[inline]
+#[total]
+pub(super) fn span(bytes: &[u8]) -> usize
+    ensures same { result ≡ specs.StringSpan bytes.now }
+    ensures fits { result ≤ length bytes.now }
+{
+    let mut rest = bytes;
+    'scan: loop {
+        let offset = bytes.len() - rest.len();
+        if let Some((chunk, tail)) = rest.split_first_chunk::<16>() {
+            if let Some(lane) = first(chunk) { break offset + lane; }
+            rest = tail;
+        } else if let Some((byte, tail)) = rest.split_first() {
+            if special(*byte) { break offset; }
+            rest = tail;
+        } else {
+            break offset;
+        }
+    }
+}
+
+#[test]
+fn first_special_in_every_lane_and_tail() {
+    for offset in 0..80 {
+        for byte in 0u8..=255 {
+            let mut text = [0x80u8; 91];
+            text[offset] = byte;
+            text[80] = b'"';
+            let stop = matches!(byte, b'"' | b'\\' | 0..=31);
+            assert_eq!(span(&text), if stop { offset } else { 80 });
+            assert_eq!(span(&text), super::string_span(&text, false));
+        }
+    }
+    for length in 0..96 {
+        let mut text = vec![127; length];
+        assert_eq!(span(&text), length);
+        if let Some(last) = text.last_mut() {
+            *last = b'\\';
+            assert_eq!(span(&text), length.saturating_sub(1));
+        }
+        text.push(31);
+        assert_eq!(span(&text), length.saturating_sub(1));
+    }
+}

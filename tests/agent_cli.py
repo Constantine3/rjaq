@@ -26,6 +26,35 @@ def run(program, args, data=b"", *, cwd=None):
 
 
 class AgentCLI(unittest.TestCase):
+    def test_json_string_scans_across_vector_and_reader_boundaries(self):
+        rows = []
+        for width in [0, 16, 32, 8192, 65536]:
+            for shift in range(-3, 17):
+                pad = "z" * max(width + shift, 0)
+                for end in ['\\"', '\n', '\x1f', '\x7f', '雪💡', '\x00']:
+                    rows.append({"prefix": pad + end, pad + end: shift, "id": len(rows)})
+        data = b"".join(json.dumps(x, ensure_ascii=False, separators=(",", ":")).encode() + b"\n"
+                        for x in rows)
+        for query in [".", ".id", "select(.id >= 1)|.prefix", ".prefix|length"]:
+            with self.subTest(query=query):
+                p = run(self.program, ["-c", query], data)
+                self.assertEqual((p.returncode, p.stderr), (0, b""))
+                if query == ".":
+                    self.assertEqual([json.loads(x) for x in p.stdout.splitlines()], rows)
+                if self.jq:
+                    expected = run(self.jq, ["-c", query], data)
+                    self.assertEqual((p.stdout, p.stderr, p.returncode),
+                                     (expected.stdout, expected.stderr, expected.returncode))
+        for offset in [15, 16, 17, 31, 32, 33, 8191, 8192, 8193]:
+            for end in [br'\q"', b'\x1f"', b'\\', br'\u00xx"']:
+                data = b'{"id":1}\n{"id":2,"s":"' + b"a" * offset + end + b'}\n{"id":3}\n'
+                with self.subTest(offset=offset, end=end):
+                    p = run(self.program, ["--json-errors", "-c", ".id"], data)
+                    self.assertEqual((p.returncode, p.stdout), (5, b"1\n"))
+                    diagnostic = json.loads(p.stderr)
+                    self.assertEqual((diagnostic["category"], diagnostic["line"]), ("input", 2))
+                    self.assertEqual(p.stderr, run(self.program, ["--json-errors", "-c", ". as $r|$r.id"], data).stderr)
+
     def test_file_jobs_scope(self):
         for n in ["-2", "0", "33", "1.2", "threads", "1" * 80]:
             p = run(self.program, ["--jobs", n, "."])

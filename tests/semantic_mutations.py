@@ -13,6 +13,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 # Select the live function and named obligation independently of a diagnostic.
 TARGETS = {
+    "simd": ("src/json/scan.rt", "json-scan-mask_index", "returns-clause-mask"),
     "channel": ("src/file_jobs/window.rt", "file_jobs-window-coalesce", "returns-clause-channel"),
     "jobs": ("src/file_jobs.rt", "file_jobs-combine", "returns-clause-turn"),
     "files": ("src/file_jobs.rt", "file_jobs-next", "returns-clause-order"),
@@ -49,6 +50,7 @@ TARGETS = {
     "write_slot": ("src/json.rt", "json-write_slot", "returns-clause-order"),
 }
 LOCAL = {
+    "simd",
     "channel",
     "jobs",
     "files",
@@ -82,6 +84,8 @@ CONSTANT = "Expr::Empty => true,\n        Expr::Literal(v) => !matches!"
 MATCHED_KEY = "else if matched {\n        true\n    } else {\n        crate::ops::string_key(key, name)"
 MUTANTS = [
     ("identity", "missing-input", MATCH, MATCH.replace("Expr::Id", "Expr::Literal(_)")),
+    ("simd", "ignored-control", "bytes.simd_lt(Simd::splat(32))",
+     "bytes.simd_lt(Simd::splat(31))"),
     ("channel", "mixed-streams", "if part.0 != diagnostic { return false; }",
      "if part.0 != diagnostic && !diagnostic { return false; }"),
     ("jobs", "lost-error", "previous.1 || failed",

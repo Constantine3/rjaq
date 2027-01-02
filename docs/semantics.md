@@ -609,6 +609,32 @@ prove OS timing, successful writes or joint ordering between different file
 descriptors. [Open-pipe tests](../tests/agent_cli.py) exercise the CLI
 boundaries. The compiling `local.publish/lost-write-error` fault must fail.
 
+## Scanning JSON strings sixteen bytes at a time
+
+The [input scanner](../src/json/scan.rt) only chooses a cut inside the
+current buffer. `mask_index` forms three unsigned 16-lane comparisons,
+for bytes below 32, the quote and the backslash. It returns the first
+set lane or no match. High bytes remain in the plain run. The reader
+retains its previous treatment of UTF-8, escapes, split names, malformed
+input and refills.
+
+[`mask-scalar`](../proofs/Lib.antt) proves by induction that interpreting
+the mask is equivalent to inspecting one byte at a time. `block-stop`
+holds for every continuation of a full block. The proof of `span` uses
+that postcondition and an [invariant](../proofs/Invariants.antt) relating
+the remaining suffix to the original buffer. Each iteration removes 16
+bytes or one byte, or returns the exact offset from `StringSpan`. A short
+tail uses scalar tests. The result is bounded by the buffer length.
+`span-equivalent` gives the same prefix and tail to the shared decoder,
+including when decoding emits several ordered values before an error.
+
+The proof relies on Rattle's vector contracts, the ordinary decoder and
+a common input stream. It does not prove the decoder matches jq. Native
+tests sweep all byte values across lanes and tails. The [CLI suite](../tests/agent_cli.py)
+checks escapes, non-ASCII text, controls and bad rows across vector and
+reader boundaries. The compiling `local.simd/ignored-control` change
+skips byte 31 and must fail the mask contract.
+
 ## Ordered delivery from independent files
 
 [File jobs](../src/file_jobs.rt) reuse the parser, name resolution, planner,
