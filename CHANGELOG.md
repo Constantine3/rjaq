@@ -8,6 +8,12 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking** — `tonumber` accepts jq decimal strings such as `.89`,
+  `1.` and `+5.43`, preserves negative zero and emits valid JSON numbers.
+  `abs` recognizes tiny negative decimals even when binary64 underflows.
+  Exponents and redundant integer padding may change spelling. Keep the
+  source string alongside the number if the exact input text matters.
+
 - **Breaking** — `tonumber`, `toboolean`, `utf8bytelength` and the trim
   filters report jq diagnostics. Use `try … catch …` or `?` to handle bad
   fields without matching the old error strings.

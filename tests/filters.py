@@ -200,6 +200,13 @@ def check(candidate, reference, source, jaq_release=False):
                     raise AssertionError(f"unexpected jaq multi-value input: {expected[0]}")
                 expected[0] = b"[null]"
                 actual = run(candidate, "try fromjson catch null", rows)
+            elif code == "tonumber":
+                # probe.tonumber/peer retains the jq decimal exponent.
+                index = rows.index("1e-15")
+                if expected[index] != b"[1e-15]":
+                    raise AssertionError(f"unexpected jaq decimal: {expected[index]}")
+                expected[index] = b"[1E-15]"
+                actual = run(candidate, code, rows)
             elif code == 'join(" | ")':
                 if expected[3] != b'["false | null |  | [] | {}"]':
                     raise AssertionError(f"unexpected jaq join: {expected}")

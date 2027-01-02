@@ -197,8 +197,9 @@ def fixtures(jaq_release=False, jaq=False):
     yield '[match("(a)?b";"g")|[.offset,.length,(.captures|length)]]', "çab b", [[1, 2, 1], [4, 1, 0]]
     for pattern in ("[a-z&&[b]]", "[a-z--[b]]", "(?<!a)b", "(?<x>a)(?<x>b)", r"\1", r"\p{L}", "a{100000000}"):
         yield 'try test(.) catch null', pattern, None
-    for code in ("-0.000", "2.500", "-1e-500", "1e500"):
-        yield 'tonumber|abs|tostring', code, code
+    for code, spelling in [("-0.000", "-0.000"), ("2.500", "2.500"),
+                           ("-1e-500", "1E-500"), ("1e500", "1E+500")]:
+        yield 'tonumber|abs|tostring', code, code if jaq else spelling
     yield "[1e500|isinfinite,isnormal,isfinite]", None, [True, False, False]
     yield "[1e-500|isinfinite,isnormal,isfinite]", None, [False, False, True]
     for stamp, seconds in [
