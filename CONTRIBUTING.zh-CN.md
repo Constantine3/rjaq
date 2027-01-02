@@ -10,6 +10,14 @@
 Issue 和拉取请求的标题、正文、认领留言、评论、评审、回复及后续跟进一律使用英文。
 仓库中的中英文文档仍须同步维护。
 
+## 保持 jq 行为
+
+所有改动都须遵循[功能和语法 100% 兼容 jq](docs/compatibility.zh-CN.md#jq-兼容原则)的原则。
+对受影响的行为，在官方 jq 和 rjaq 上展示相同的命令与输入，包含边界或应拒绝的用例。
+核对输出顺序、输入消耗、诊断和退出码。以 jq 为准，变更行为前先
+[排查疑似上游缺陷](docs/compatibility.zh-CN.md#上游缺陷)。其他模型的证明不能豁免差异。
+扩展须显式启用，保留已有 jq 调用行为。
+
 ## 挑选待办任务
 
 可以从 [good first issue](https://github.com/Constantine3/rjaq/issues?q=is%3Aissue%20is%3Aopen%20no%3Aassignee%20label%3A%22good%20first%20issue%22)

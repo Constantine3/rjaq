@@ -12,6 +12,16 @@ Use English only for issue and pull request titles and descriptions, task claims
 comments, reviews, replies and follow-ups. Keep the English and Simplified Chinese
 documentation in sync.
 
+## Preserve jq behavior
+
+[100% jq feature and syntax compatibility](docs/compatibility.md#jq-compatibility-policy)
+governs every change. For affected behavior, show the same command and input
+on official jq and rjaq, including a boundary or rejection case. Check output
+order, input consumption, diagnostics and exit status. Follow jq and
+[investigate suspected upstream bugs](docs/compatibility.md#upstream-bugs)
+before changing behavior. A proof against another model cannot waive a difference.
+Keep extensions opt-in and preserve existing jq invocations.
+
 ## Find an open task
 
 Browse [good first issue](https://github.com/Constantine3/rjaq/issues?q=is%3Aissue%20is%3Aopen%20no%3Aassignee%20label%3A%22good%20first%20issue%22)

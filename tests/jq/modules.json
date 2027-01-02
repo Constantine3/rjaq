@@ -1,0 +1,21 @@
+{
+  "a.jq": "module {version:1.7};\ndef a: \"a\";\n",
+  "b/b.jq": "def a: \"b\";\ndef b: \"c\";\n",
+  "c/c.jq": "module {whatever:null};\nimport \"a\" as foo;\nimport \"d\" as d {search:\"./\"};\nimport \"d\" as d2{search:\"./\"};\nimport \"e\" as e {search:\"./../lib/jq\"};\nimport \"f\" as f {search:\"./../lib/jq\"};\nimport \"data\" as $d;\ndef a: 0;\ndef c:\n  if $d::d[0] != {this:\"is a test\",that:\"is too\"} then error(\"data import is busted\")\n  elif d2::meh != d::meh then error(\"import twice doesn't work\")\n  elif foo::a != \"a\" then error(\"foo::a didn't work as expected\")\n  elif d::meh != \"meh\" then error(\"d::meh didn't work as expected\")\n  elif e::bah != \"bah\" then error(\"e::bah didn't work as expected\")\n  elif f::f != \"f is here\" then error(\"f::f didn't work as expected\")\n  else foo::a + \"c\" + d::meh + e::bah end;\n",
+  "c/d.jq": "def meh: \"meh\";\n",
+  "cycle_a.jq": "import \"cycle_b\" as b;\ndef f: null;\n",
+  "cycle_b.jq": "import \"cycle_a\" as a;\ndef f: null;\n",
+  "cycle_self.jq": "import \"cycle_self\" as s;\ndef f: null;\n",
+  "data.json": "{\n  \"this\": \"is a test\",\n  \"that\": \"is too\"\n}\n",
+  "home1/.jq": "def foo: \"baz\";\ndef f: \"wat\";\ndef f: \"foo\";\ndef g: \"bar\";\ndef fg: f+g;\n",
+  "home2/.jq/g.jq": "def g: 1;\n",
+  "lib/jq/e/e.jq": "def bah: \"bah\";\n",
+  "lib/jq/f.jq": "def f: \"f is here\";\n",
+  "shadow1.jq": "def e: 1;\ndef e: 2;\n",
+  "shadow2.jq": "def e: 3;\n",
+  "syntaxerror/syntaxerror.jq": "wat;\n",
+  "test_bind_order.jq": "import \"test_bind_order0\" as t;\nimport \"test_bind_order1\" as t;\nimport \"test_bind_order2\" as t;\ndef check: if [t::sym0,t::sym1,t::sym2] == [0,1,2] then true else false end;\n",
+  "test_bind_order0.jq": "def sym0: 0;\ndef sym1: 0;\n",
+  "test_bind_order1.jq": "def sym1: 1;\ndef sym2: 1;\n",
+  "test_bind_order2.jq": "def sym2: 2;\n"
+}

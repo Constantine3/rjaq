@@ -43,6 +43,29 @@ def check_maintainer_commands():
             raise AssertionError("An HTML comment cannot supply a required command")
 
 
+def check_jq_policy():
+    # A bilingual refresh alone could remove the policy from both languages.
+    for suffix, policy, findings in (("", "jq-compatibility-policy", "what-the-audit-found"),
+                                     (".zh-CN", "jq-兼容原则", "核查发现")):
+        for name in ("README", "AGENTS", "CONTRIBUTING", "docs/guide", "docs/scripting",
+                     "docs/development", "docs/roadmap", "docs/semantics",
+                     "docs/releasing", "docs/release-ci"):
+            path = ROOT / f"{name}{suffix}.md"
+            target = ("docs/" if path.parent == ROOT else "") + f"compatibility{suffix}.md#"
+            prose = visible_text("".join(item.prose for item in sections(path)))
+            links = {url for kind, label, url in link_targets(prose) if not kind and label.strip()}
+            if target + policy not in links:
+                raise AssertionError(f"{path.name} must link to {target + policy}")
+            if name in ("README", "AGENTS") and not any(
+                    "100%" in line and "jq" in line for line in prose.splitlines()):
+                raise AssertionError(f"{path.name} must state the 100% jq compatibility requirement")
+            bugs = target + ("上游缺陷" if suffix else "upstream-bugs")
+            if bugs not in links:
+                raise AssertionError(f"{path.name} must link to {bugs}")
+            if name == "README" and target + findings not in links:
+                raise AssertionError(f"{path.name} must also link to the known differences")
+
+
 def check_release_runbook():
     # External bookmarks must still lead to the runbook in the reader's language.
     docs = ROOT / "docs"
@@ -431,7 +454,7 @@ printf true
 def check_standalone_suites(work):
     """Record the actual --no-build invocations without a compiler or reference programs."""
     expected = [f"tests/{name}.py" for name in (
-        "cli", "flags", "agent_cli", "streaming", "spill", "repl", "codecs",
+        "cli", "flags", "agent_cli", "streaming", "jq_compatibility", "spill", "repl", "codecs",
         "roundtrip", "integers", "builtins", "semantics", "unicode",
     )]
     tools = work / "standalone tools"
@@ -1206,9 +1229,10 @@ def offline_steps(work):
     # Only explicitly named files run. Keep in-process checks in their original order.
     return (
         "merge_queue_checks.py", "dispatch_checks.py",
-        check_core_timings, check_portable_doc_paths, check_maintainer_commands, check_release_runbook,
+        check_core_timings, check_portable_doc_paths, check_maintainer_commands, check_jq_policy, check_release_runbook,
         "planner_checks.py", "semantics_checks.py", "build_comparison_checks.py", "changelog_loss_checks.py",
         check_floating_answers,
+        "jq_compatibility_checks.py",
         "stable_checks.py", "stable_evidence_checks.py", "stable_report_checks.py",
         "latency_trials_checks.py", "benchmark_guard_checks.py", "refresh_peers_checks.py",
         "benchmark_release_checks.py", "benchmark_snapshot_checks.py", "paper_checks.py",

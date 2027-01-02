@@ -101,7 +101,30 @@ def semantic_snapshot(revision, repo, *, previous=False):
     return rules, printed.review(data, sources, rules, previous=previous)
 
 
+JQ_INPUTS = ("tests/jq/cases.jsonl", "tests/jq/gaps.jsonl", "tests/jq/modules.json")
+
+
+def retain_jq(before, after):
+    # A green replay must not be obtained by deleting the case, changing the
+    # oracle or adding the new behavior to the recorded differences.
+    if not before:
+        return  # Trees before the initial audited baseline.
+    cases, gaps, modules = JQ_INPUTS
+    if not all(k in before and k in after for k in JQ_INPUTS):
+        raise ValueError("Missing jq compatibility fixtures")
+    if before[modules] != after[modules]:
+        raise ValueError("Pinned jq modules changed")
+    for name, old, new, error in (
+        (cases, before, after, "Lost or changed jq case"),
+        (gaps, after, before, "New or changed jq difference"),
+    ):
+        lost = set(old[name].splitlines()) - set(new[name].splitlines())
+        if lost:
+            raise ValueError(f"{error}: {min(lost)[:120]!r}")
+
+
 def semantic_delta(base, head, repo=None):
+    retain_jq(files(base, repo, paths=JQ_INPUTS), files(head, repo, paths=JQ_INPUTS))
     before, previous_rows = semantic_snapshot(base, repo, previous=True)
     after, current_rows = semantic_snapshot(head, repo)
     change = semantic.compare(before, after)

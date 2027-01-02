@@ -13,6 +13,7 @@ run_cli_suites() {
     python3 tests/flags.py "$program"
     python3 tests/agent_cli.py "$program" "$@" "${jq_args[@]}"
     python3 tests/streaming.py "$program" "${jq_args[@]}"
+    python3 tests/jq_compatibility.py "$program" "${jq_args[@]}"
     python3 tests/spill.py "$program"
     python3 tests/repl.py "$program"
     python3 tests/codecs.py "$program" "$@"

@@ -32,6 +32,7 @@ body:
       label: Before and after
       description: |
         Use the same input and settings. Give the measurement command, repeat count, elapsed time and peak RSS for both builds with units. Mark missing metrics as unknown.
+        For jq workloads, confirm that output, input consumption, diagnostics and exit status match official jq. Note any differences before comparing speed.
     validations:
       required: true
   - type: textarea

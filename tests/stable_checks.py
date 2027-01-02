@@ -41,7 +41,7 @@ cp "$name" "$2"
         tool("python3", """[ "$2" = ./bazel-bin/rjaq ]
 echo "$1" >> "$CALLS"
 case "$1" in
-    tests/streaming.py) [ "$3" = --jq ] && [ "$4" = "$(cat jq.path)" ] || exit 18 ;;
+    tests/streaming.py|tests/jq_compatibility.py) [ "$3" = --jq ] && [ "$4" = "$(cat jq.path)" ] || exit 18 ;;
     tests/filters.py) [ "$3" = --jaq-release ] && [ "$4" = "$(cat jaq.path)" ] || exit 18 ;;
 esac
 if [ "$1" = "$FAIL" ]; then exit 19; fi
@@ -67,10 +67,14 @@ if [ "$1" = "$FAIL" ]; then exit 19; fi
         calls = self.calls.read_text().splitlines()
         self.assertEqual(calls[:2], ["jq", "jaq"])
         self.assertIn("tests/streaming.py", calls)
+        self.assertEqual(calls.count("tests/jq_compatibility.py"), 1)
         self.assertEqual(calls[-2:], ["tests/filters.py", "tests/builtin_differential.py"])
         self.calls.unlink()
         self.assertEqual(self.compare("tests/filters.py").returncode, 19)
         self.assertEqual(self.calls.read_text().splitlines(), calls[:-1])
+        self.calls.unlink()
+        self.assertEqual(self.compare("tests/jq_compatibility.py").returncode, 19)
+        self.assertEqual(self.calls.read_text().splitlines(), calls[:calls.index("tests/jq_compatibility.py") + 1])
 
     def test_manifest_must_cover_each_control_once(self):
         manifest = self.root / "scripts/stable.sha256"

@@ -23,9 +23,95 @@ The AnTT proofs here concern rjaq. No verification of the complete jq or jaq imp
 
 We start after parsing and name resolution. The reference observes an input, a lexical environment
 and an ordered stream of successes, errors or control transfers. A terminal consumer can stop early.
-The CLI exposes the prefix before its first unhandled failure. Keep that boundary separate from
+The rjaq CLI exposes the prefix before its first unhandled failure. Keep that boundary separate from
 intermediate streams. Extended binary values, module loading, text formatting, external I/O
 and operating system scheduling are outside these language rules.
+
+## Checking the target
+
+[100% jq feature and syntax compatibility](compatibility.md#jq-compatibility-policy)
+takes priority over a model. Begin with the same program, options and input on
+official jq and rjaq. Record syntax rejection, output order, reads, diagnostics,
+control flow, exit status and file effects. Only then state the law. Keep a proof
+whose assumptions hold in a restricted domain and name its limits. When jq
+contradicts a law, preserve the witness and investigate [upstream bugs](compatibility.md#upstream-bugs).
+Resolve the discrepancy before choosing a proof target. A negative control
+must distinguish a violation of the intended law.
+
+The 12/13 count describes bindings to the current model. On
+[`43548f8`](https://github.com/Constantine3/rjaq/commit/43548f8156a33e3f6aeb2f5c0246f36a741450a5),
+we ran the 133 rule and 30 printed-rule [examples](../tests/semantic_replay.py)
+as common CLI queries with their input bytes and flags. Of these, 111 matched
+on all three channels, 24 differed only on stderr and 28 differed on stdout
+or exit status. A caught diagnostic can become output data. This comparison
+uses stdin, without the separate rjaq dispatch checks for files, plans or workers.
+In 27 of the 28 cases rjaq matched jaq on both stdout and exit status.
+The [remaining observation](../tests/jq/audit.json), `jq.catch/16`, caught a parse
+error whose text differed across all three interpreters.
+
+| Area | Different stdout or status | What the [jq observations](../tests/jq/cases.jsonl) require us to revisit |
+| --- | --- | --- |
+| `jq.reduce` | 12/18 | `reduce (1,2) as $x (0; .+$x, .-$x)` on `null` gives only `-3` in jq. The branching model emits `3,-1,1,-3`. |
+| `jq.update` | 8/15 | jq [collects deletions](https://github.com/jqlang/jq/blob/34f7186b86743a083a589741b6cea95293524108/src/builtin.jq#L15-L33). Sequential deletion can visit a different slot. |
+| `jq.catch` | 4/20 | Check a jump across `try`, a read in a product and two caught messages. |
+| `jq.comma` and `jq.pipe` | 2/9 and 2/11 | The four witnesses cross an input boundary after an error. Compare the outer record loop before revising the single-input laws. |
+| Other groups | 0/90 | This includes the 24 computed-index and 6 binding examples. Matching this sample cannot establish the general laws. |
+
+The [additional checks](../tests/jq_compatibility.py) separate selector and
+product probes, pending proof tasks and the outer record loop.
+
+- [#819](https://github.com/Constantine3/rjaq/issues/819) uses [jq's definition](https://github.com/jqlang/jq/blob/34f7186b86743a083a589741b6cea95293524108/src/builtin.jq#L4).
+  With `-nc` and records `1`, `2`, `3`, `(select(error("E"),true) + (input|empty)), input`
+  and the conditional expansion both print `2` in jq. rjaq prints `2` and `3`.
+  Preserve the builtin read and fix the expansion. Check malformed reads and halts too.
+- [#849](https://github.com/Constantine3/rjaq/issues/849) needs an order premise.
+  jq gives `[11,12,21,22]` for `[(1,2)+(10,20)]` and `[11,21,12,22]` for
+  `[(1,2) as $x | $x+(10,20)]`. Treat unrestricted left extraction as refuted.
+  Test the right operand, effects and early stops before proposing a replacement.
+
+The 28 `probe.effect/` cases distinguish **whether a read is attempted** from
+**how its failure propagates**. With `-nc` and records `1`, `2`, `3`,
+`(input - input),input` prints `1,3` in jq and `-1,3` in rjaq. Even
+`(select(true,true) + (input|empty)),input` and its expansion agree with each
+other while both print `3` in rjaq and `2` in jq. Review the
+[binary operands](../src/eval/product.rt) before changing the predicate.
+
+On an unfinished `{` with `-nc`, jq skips the read in `(input + empty),42`
+and prints `42` with status 0. It reads and fails with status 5 for
+`(empty + input),42`. Main does the reverse. With `-ce` and bytes `{}\n{`,
+the outer loop can reach the malformed input too. Both tools now exit 5
+in both cases but disagree on the output prefix. Keep the local failure
+contracts for attempted reads. Check objects and indices separately.
+For `({a:input,b:empty}),42` on the latter input and `empty[input],42`
+with `-nce` on `[1,]`, both tools exit 5 without output.
+The [existing rjaq tests](../tests/flags.py) describe the current behavior.
+Revise conflicting expectations with the implementation and retain the file checks.
+
+In 63 examples from 14 other proof tasks, 41 matched, 6 differed only on
+stderr and 16 differed on stdout or status. All 16 agreed with jaq on those
+two channels. The [queue rows](../tests/jq/audit.json) use
+`probe.issue/NUMBER/CASE`. In particular, three proposed rejection tests
+would reject jq itself.
+
+- [#839](https://github.com/Constantine3/rjaq/issues/839) cannot require children
+  to be updated first in general. On `[1]`, `.. |= {a: .}` yields
+  `{"a":[{"a":1}]}` in rjaq. jq reports a path error and exits 5.
+- [#855](https://github.com/Constantine3/rjaq/issues/855) must allow jq to take
+  only the first updater result. On `0`, `. |= (17,23)` yields just `17` in jq.
+  Repeated targets still matter. Both tools give `2` for `(.,.) |= .+1`.
+- [#857](https://github.com/Constantine3/rjaq/issues/857) must keep the paths
+  selected by `//`. On `{"a":false,"b":true,"c":0}`, `((.a,.b)//.c) |= 1`
+  changes only `b` in jq. rjaq also changes `a`.
+
+For each of the four comma and pipe counterexamples above, running each
+record alone matched jq on stdout and status. With both records,
+[`serial_records`](../src/main.rt) exits on the first application error.
+The [jq input loop](https://github.com/jqlang/jq/blob/34f7186b86743a083a589741b6cea95293524108/src/main.c#L675-L730)
+can process the next value. Run `.n` with `-c` on `{"n":1}`, `42`, `{"n":3}`
+on separate lines. Both diagnose the middle value. Only jq emits `3` and
+exits 0. The 28 `probe.record/` checks include the eight isolated inputs
+and distinguish evaluation errors, invalid JSON, explicit halts and `-e`.
+Recheck the serial policy before using it to validate worker behavior.
 
 ## Choosing evidence
 
@@ -86,11 +172,11 @@ its stated domain. The paper makes no claims about rjaq’s scheduler.
 | `jq.pipe` | Feed only successes to the next filter and flatten in order. | [#818](https://github.com/Constantine3/rjaq/issues/818) |
 | `jq.select` | Keep the input for each truthy outcome of the predicate. | [#819](https://github.com/Constantine3/rjaq/issues/819) |
 | `jq.map` | Iterate, apply the filter and collect the result stream. | [#820](https://github.com/Constantine3/rjaq/issues/820) |
-| `jq.reduce` | Respect accumulator branches, binding order and empty updates. | [#821](https://github.com/Constantine3/rjaq/issues/821) |
+| `jq.reduce` | Check binding order and accumulator changes. The current branching model differs from jq. | [#821](https://github.com/Constantine3/rjaq/issues/821) |
 | `jq.update` | Distinguish path-based and pathless updates, deletion and overlap. | [#825](https://github.com/Constantine3/rjaq/issues/825) |
 | `jq.recursion` | Preserve lexical bindings under a stated termination or finite-prefix condition. | [#826](https://github.com/Constantine3/rjaq/issues/826) |
 | `jq.catch` | Preserve the successful prefix and distinguish evaluation errors from control transfers. | [#827](https://github.com/Constantine3/rjaq/issues/827) |
-| `rjaq.stream` | Preserve results and first failure across records. | [#822](https://github.com/Constantine3/rjaq/issues/822) |
+| `rjaq.stream` | Track reads and applications. The current first-failure policy differs from jq. | [#822](https://github.com/Constantine3/rjaq/issues/822) |
 | `rjaq.planner` | Prove eligibility and equivalence of the selected fast path. | [#823](https://github.com/Constantine3/rjaq/issues/823) |
 | `rjaq.parallel` | Preserve ordered commits and resume exactly once after fallback. | [#824](https://github.com/Constantine3/rjaq/issues/824) |
 
@@ -136,7 +222,7 @@ terminating nullary self-calls in tail position and ordinary `try … catch`.
 The execution proofs cover serial evaluation on finite JSON input, single-field projection
 with a constant default and ordered worker publication with serial fallback.
 
-Semantic coverage is 12/13 (92.31%). The [AnTT model](../proofs/Semantics.antt) defines finite JSON trees
+Proof coverage of the model is 12/13 (92.31%). The [AnTT model](../proofs/Semantics.antt) defines finite JSON trees
 with abstract numbers and strings, ordered fields, a stack of bindings and ordered results. It assumes unique keys.
 The two leaf rules work for any payload. This includes a borrowed value with nested data.
 No proof of parsing, numeric precision or the semantics of rjaq’s binary extensions follows.

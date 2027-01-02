@@ -16,8 +16,16 @@
       "Checking jq semantics with AnTT [1]",
       "Scope and sources [1]"
     ],
-    "en": "092a8454872e424a36e10aa4c5f357705adec9f3362031850c9b3ceca027cfdc",
-    "zh-CN": "2da7058d979c544432307cd23ecd6da2713bfb9f9aa87bad27c8eea215db196c"
+    "en": "87bb91f11c62ad4028395dfa620542332d1075cf86277a5c961c726833969c34",
+    "zh-CN": "130639fdaf1b0820d7f8db33cdc24d91ecd6f925657f0eccfed79b8619f51110"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT [1]",
+      "Checking the target [1]"
+    ],
+    "en": "67e06ca33bcbf455ce3988fd5fdf0ea5ea412cafe2d657da091433067d50a22b",
+    "zh-CN": "77aa1aff7d6ed6718cf4a26fa662e2cfada3d4707fe2007e16a7f6d9a2ec7b79"
   },
   {
     "path": [
@@ -40,8 +48,8 @@
       "Checking jq semantics with AnTT [1]",
       "Fixed rule inventory [1]"
     ],
-    "en": "09c7351cd4f95eea541eb0cef4dd20c3dead624aada34dcfed2ffaf014be9ba2",
-    "zh-CN": "0502275304c5cf41fca0cbcd2c35f9cfd488fc46dc11dc24b82afa8d1095ac5c"
+    "en": "acb5c745f4f2c99b596ee65b62314c8a1e56ae42158d50aea48fba061a91ca29",
+    "zh-CN": "a0cc22f64852806be40f018f8b9a8d2784e2b172234f0279722e85c7713de91d"
   },
   {
     "path": [
@@ -56,8 +64,8 @@
       "Checking jq semantics with AnTT [1]",
       "First production proofs [1]"
     ],
-    "en": "056b6bb567a0b3096658b5aab66ddcd169e6fe2bf174c57dc0caa563fa1dce90",
-    "zh-CN": "aa6007dd8a1e6ba43279514b6daecbf2f8cce09d1e748655ce3ada64b28f1a2d"
+    "en": "7db7ae6a5fc947c455bb8b58b1099b807dcc9ace0bc4ef2ce14ecf0e348dc596",
+    "zh-CN": "ca0583eb138c18477c952a8161581462f463734a9639d9512b09b5ffe62fc931"
   },
   {
     "path": [

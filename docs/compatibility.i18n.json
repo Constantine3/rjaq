@@ -14,6 +14,41 @@
   {
     "path": [
       "Compatibility with jq and jaq [1]",
+      "jq compatibility policy [1]"
+    ],
+    "en": "5a818ca05c0cbd5bdfcc059e006b1649e10c4087871adb012eb1744f6c553de2",
+    "zh-CN": "11a993975fed5d1cec5454ca533603fa51ad12dc8a7dbf0791cc4e8776f8fa61"
+  },
+  {
+    "path": [
+      "Compatibility with jq and jaq [1]",
+      "jq compatibility policy [1]",
+      "Upstream bugs [1]"
+    ],
+    "en": "8ec9d617bfc02c3ef84c44b44a8d00991a53b56ae8343df74cfed5193a845eb8",
+    "zh-CN": "b0d3f93eea6a82747332177de232e8687be27f7941dda5ff6dd2baa1e1c50c2d"
+  },
+  {
+    "path": [
+      "Compatibility with jq and jaq [1]",
+      "jq compatibility policy [1]",
+      "Checking a change [1]"
+    ],
+    "en": "c597a3f3c739d1946ffcf7f927c624399cf024d25bf0e520ed6ab27153ebf1a4",
+    "zh-CN": "805395eea82a719e0a63e2623b7aae3e29bfd745280cfb000a9953a7d7439f06"
+  },
+  {
+    "path": [
+      "Compatibility with jq and jaq [1]",
+      "jq compatibility policy [1]",
+      "What the audit found [1]"
+    ],
+    "en": "a0c2e139f03278d47a245ad0020152483732bdf046f8567195e3c1bff5c9cba3",
+    "zh-CN": "0b7b5b98f8cf1ded5aa4a30eef0b9561ccf1d4f0b78f68c68237f14dea2d64ab"
+  },
+  {
+    "path": [
+      "Compatibility with jq and jaq [1]",
       "A negative number becomes two records [1]"
     ],
     "en": "637f3aac811d4c875162655a277b01daa7b00b9918d39db5e02e5be3a3087e9b",

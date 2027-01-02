@@ -29,6 +29,11 @@ rjaq 链接了 [Rattle 修订版 3237c1496](https://github.com/anthropics/rattle
 请参阅 [jaq 的 MIT 许可证](docs/licenses/jaq-MIT.txt)。
 用于对比的 jq 和 jaq 可执行文件是独立的测试工具。
 
+[jq 测试材料](tests/jq/cases.jsonl)改编自 [Stephen Dolan 和 jq 贡献者](https://github.com/jqlang/jq/tree/34f7186b86743a083a589741b6cea95293524108/tests)
+提供的程序、输入和模块。我们将用例提取为 JSON 并记录命令行观测结果。请保留
+[jq 的 MIT 声明](docs/licenses/jq-MIT.txt)和[手册示例](https://jqlang.org/manual/v1.8/)的署名。
+示例按 [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) 授权。
+
 ## 开发工具
 
 可选的预编译编译器来自[社区构建](https://github.com/CS21B043/rattle-bench/releases/tag/rattle-3237c1496)。

@@ -6,13 +6,16 @@ English | [简体中文](roadmap.zh-CN.md)
 
 ## Highest priority · jq semantics in AnTT
 
-[Project #812](https://github.com/Constantine3/rjaq/issues/812) checks rjaq against the jq subset formalized by the author of jaq.
+[100% jq feature and syntax compatibility](compatibility.md#jq-compatibility-policy) governs every workstream.
+Check [observed disagreements](semantics.md#checking-the-target) against official jq
+and investigate [upstream bugs](compatibility.md#upstream-bugs) before adopting a rule.
+[Project #812](https://github.com/Constantine3/rjaq/issues/812) uses the jq subset formalized by the author of jaq as a model.
 The production proofs cover `.`, `empty`, ordered concatenation, pipes, `map` on finite arrays,
 branching replay of finite `reduce`, updates at fixed nonnegative array indices,
 terminating nullary self-calls in tail position and ordinary `try … catch`.
 The execution proofs cover serial evaluation on finite JSON input, single-field projection
 with a constant default and ordered worker publication with serial fallback.
-[Semantic coverage](semantics.md) is 12/13 (92.31%). The denominator covers 10 language rules and 3 execution strategies.
+[Proof coverage of the model](semantics.md) is 12/13 (92.31%). The denominator covers 10 language rules and 3 execution strategies.
 CI counts complete production proofs after AnTT and regression checks. [Function contracts · #547](https://github.com/Constantine3/rjaq/issues/547) are measured separately.
 
 ## Current release

@@ -15,6 +15,100 @@ again with `rjaq` in place of `jaq` to compare. The [native tests](../src/tests.
 cover the conversion filters and the [CLI tests](../tests/flags.py) check
 the bytes read and written by the executable.
 
+## jq compatibility policy
+
+**All features and syntax must be 100% compatible with jq.** This is a requirement
+for every change. The [open differences](../tests/jq/gaps.jsonl) show where rjaq
+still falls short. A jq program must run unchanged. Preserve accepted and rejected
+syntax, precedence, scoping, builtin arity, CLI options and defaults. Check which
+inputs are read, which values are emitted and in what order, including duplicates,
+formatting, error prefixes, diagnostics, exit status and file effects. Isolate
+extensions behind explicit choices that leave jq invocations intact.
+
+Start with the [official manual](https://jqlang.org/manual/v1.8/) and
+[jq tests](https://github.com/jqlang/jq/tree/34f7186b86743a083a589741b6cea95293524108/tests).
+Reproduce disagreements with the [pinned jq release](../scripts/test-stable.sh)
+on identical arguments, input and environment. Record any ambiguity or upstream
+version difference. Follow the documented jq behavior, using the pinned executable
+to check it. Investigate [upstream bugs](#upstream-bugs) before changing the target.
+Keep jaq, ujq,
+papers and older rjaq releases as separate comparisons. A proof, speedup or
+version change cannot justify a new incompatibility.
+
+### Upstream bugs
+
+A release can contain bugs. Keep the exact observation separate from the
+behavior we intend to guarantee.
+
+1. Reduce the case to a command and input. Record versions, environment,
+   output, diagnostics, status and effects. For a crash or risk of data loss,
+   use a safe fixture or upstream evidence. Never reproduce the damage.
+2. Check the manual, official tests, other affected versions and upstream
+   reports or fixes. A surprising result or a disagreement with jaq alone
+   proves nothing. If the evidence is inconclusive, mark the case **unresolved**.
+   Retain the observation and defer the disputed change and proof.
+3. For a confirmed bug, cite the evidence and explain the intended behavior,
+   affected versions and impact on scripts. Preserve the correct behavior.
+   Add a regression for it and a separate comparison with the pinned jq.
+   Document the difference in both languages and revisit it on upgrade.
+
+Keep every mismatch visible in strict mode. Neither a suspected nor a confirmed
+bug counts as a match or licenses a broader exception. Never rewrite a recording,
+add an exemption or weaken a proof to make the comparison pass.
+
+### Checking a change
+
+Add a minimal passing case and a boundary or failing case for the affected
+behavior. Include effects such as `input` or a consumer stop when relevant.
+Compare against jq before choosing a proof statement or optimizing. If the model
+disagrees, keep the counterexample, state which assumptions fail and correct the
+target, implementation and tests together. Retain useful conditional proofs.
+
+```sh
+python3 tests/jq_compatibility.py ./bazel-bin/rjaq
+python3 tests/jq_compatibility.py ./bazel-bin/rjaq --jq "$JQ" --source "$JQ_SOURCE"
+python3 tests/jq_compatibility.py ./bazel-bin/rjaq --strict
+```
+
+The first command works offline. Set `JQ` to the [pinned Linux x86-64 binary](../scripts/stable.sha256)
+and `JQ_SOURCE` to the matching [source tree](https://github.com/jqlang/jq/tree/34f7186b86743a083a589741b6cea95293524108)
+for the second. It checks the original test locations with `jq --run-tests`, then
+runs both CLIs. Hosted CI repeats the CLI comparison with the pinned binary.
+Strict mode fails on every remaining difference or unchecked runtime case.
+
+To reproduce only the [historical study](../tests/jq/audit.json), set `BASE`
+to the recorded main executable and `JAQ` to the recorded jaq. This separate
+command checks their hashes and keeps jaq out of the acceptance criteria.
+
+```sh
+python3 tests/jq_compatibility.py "$BASE" --jq "$JQ" --audit-jaq "$JAQ"
+```
+
+Each [case](../tests/jq/cases.jsonl) records its ID, flags, program, stdin and
+jq's exit status, stdout and stderr. The [runner](../tests/jq_compatibility.py)
+compares bytes, using length and SHA-256 for large or non-UTF-8 streams.
+One imported module diagnostic omits the temporary root on both sides.
+Each recorded difference names one case, one channel and its exact old observation.
+A changed discrepancy fails the check. Delete a resolved entry in the fixing PR.
+[History checks](../scripts/contract_delta.py) preserve the cases and prevent adding
+or widening differences. Never copy a candidate's output into the jq expectations.
+
+### What the audit found
+
+On [main `43548f8`](https://github.com/Constantine3/rjaq/commit/43548f8156a33e3f6aeb2f5c0246f36a741450a5),
+the pinned jq passed all 879 original tests in 7 files. With the programs
+run separately as `-L tests/modules -c -- FILTER`, rjaq rejected 49 of 860
+programs accepted by jq and accepted 7 of 19 compile failures. These counts
+include builtin and module resolution. For example, check `?//`, `$__loc__`
+and `{(0):1}`. They give no percentage for the language as a whole.
+
+Routine checks supply the original input except at `jq.test:1641`.
+On `"abc"`, `try (. * 1000000000) catch .` returned a short error value in jq
+and 3,000,000,003 output bytes in rjaq. We compile that program with empty
+stdin to bound routine output. The runtime discrepancy remains open.
+[Model replays and targeted probes](semantics.md#checking-the-target) form
+separate groups. A green regression check can still report differences.
+
 ## A negative number becomes two records
 
 ```sh

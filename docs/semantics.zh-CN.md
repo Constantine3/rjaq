@@ -21,8 +21,81 @@ printf 'null\n' | rjaq -c '[empty, .]'
 本项目中的 AnTT 证明针对 rjaq，不能据此认为整个 jq 或 jaq 实现已获验证。
 
 从解析和名称解析完成处开始，参考模型观察输入、词法环境以及由成功值、错误或控制转移组成的有序结果流。
-消费端可以提前停止。命令行会显示首个未处理错误之前的结果前缀，须区分这一边界和中间结果流。
+消费端可以提前停止。rjaq 命令行会显示首个未处理错误之前的结果前缀，须区分这一边界和中间结果流。
 扩展二进制值、模块加载、文本格式化、外部读写和操作系统调度均不属于这些语言规则的范围。
+
+## 核对证明目标
+
+[功能和语法 100% 兼容 jq](compatibility.zh-CN.md#jq-兼容原则)优先于模型。
+先在官方 jq 和 rjaq 上运行相同程序、选项和输入，记录语法拒绝、输出顺序、
+读取、诊断、控制流、退出码和文件副作用，再确定要证明的定律。
+在受限范围内假设成立的证明可以保留，须写清边界。若 jq 反驳某条定律，
+保留反例，先排查[上游缺陷](compatibility.zh-CN.md#上游缺陷)，解决分歧后再选定证明目标。
+负向对照必须能够识别对目标定律的违反。
+
+12/13 统计的是当前模型的证明绑定。在
+[`43548f8`](https://github.com/Constantine3/rjaq/commit/43548f8156a33e3f6aeb2f5c0246f36a741450a5)上，
+将 133 条规则用例和 30 条论文规则[用例](../tests/semantic_replay.py)按原输入字节和参数
+作为通用命令行查询运行。111 条的三项观测全部一致，24 条仅标准错误不同，
+28 条标准输出或退出码不同。捕获的诊断也可能成为输出数据。
+比对使用标准输入，不包含 rjaq 另行执行的文件、计划或工作线程分派检查。
+在这 28 条中，rjaq 有 27 条的标准输出和退出码都与 jaq 一致。
+[剩余用例](../tests/jq/audit.json) `jq.catch/16` 捕获了解析错误，三个解释器给出的文字各不相同。
+
+| 范围 | 标准输出或退出码不同 | [jq 实测结果](../tests/jq/cases.jsonl)提示需要重新核对的内容 |
+| --- | --- | --- |
+| `jq.reduce` | 12/18 | 对 `null` 执行 `reduce (1,2) as $x (0; .+$x, .-$x)`，jq 仅输出 `-3`，分支模型输出 `3,-1,1,-3`。 |
+| `jq.update` | 8/15 | jq [收集待删除的路径](https://github.com/jqlang/jq/blob/34f7186b86743a083a589741b6cea95293524108/src/builtin.jq#L15-L33)，依次立即删除可能访问不同位置。 |
+| `jq.catch` | 4/20 | 核对跨越 `try` 的跳转、乘积中的读取及两条被捕获的消息。 |
+| `jq.comma` 与 `jq.pipe` | 2/9 和 2/11 | 四个反例都在出错后跨过输入边界。修改单条输入定律前，先核对外层记录循环。 |
+| 其余各组 | 0/90 | 包括计算索引的 24 个用例和绑定的 6 个用例。这些样本一致不能证明一般定律。 |
+
+[附加检查](../tests/jq_compatibility.py)分别核对选择器和乘积、待证任务以及外层记录循环。
+
+- [#819](https://github.com/Constantine3/rjaq/issues/819) 依据 [jq 的定义](https://github.com/jqlang/jq/blob/34f7186b86743a083a589741b6cea95293524108/src/builtin.jq#L4)。
+  带 `-nc` 依次输入 `1`、`2`、`3` 时，`(select(error("E"),true) + (input|empty)), input`
+  和条件展开式在 jq 上都输出 `2`。rjaq 分别输出 `2` 和 `3`。
+  保留内建函数的读取行为，修正展开式，同时核对读取失败和提前退出。
+- [#849](https://github.com/Constantine3/rjaq/issues/849) 需要顺序前提。
+  jq 对 `[(1,2)+(10,20)]` 输出 `[11,12,21,22]`，
+  对 `[(1,2) as $x | $x+(10,20)]` 输出 `[11,21,12,22]`。
+  反例推翻了无条件提取左操作数的定律。提出替代定律前先检验右操作数、副作用和提前停止。
+
+28 条 `probe.effect/` 用例区分**是否尝试读取**和**读取失败如何传播**。
+带 `-nc` 分行输入 `1`、`2`、`3`，`(input - input),input` 在 jq 上输出 `1,3`，
+在 rjaq 上输出 `-1,3`。即使 `(select(true,true) + (input|empty)),input`
+和展开式彼此一致，两种写法在 rjaq 上都输出 `3`，在 jq 上都输出 `2`。
+修改谓词前先核对[二元运算的操作数](../src/eval/product.rt)。
+
+带 `-nc` 输入未闭合的 `{`，对 `(input + empty),42`，jq 跳过读取并输出 `42`，退出码为 0。
+对 `(empty + input),42`，jq 读取并以状态码 5 失败。主线的行为刚好相反。
+带 `-ce` 输入字节 `{}\n{` 时，外层循环也可能读到非法输入。两个程序在两种写法下都以状态码 5 退出，
+但输出前缀不同。保留对实际读取失败的局部合约，单独核对对象和索引。
+在后一份输入上执行 `({a:input,b:empty}),42`，以及带 `-nce` 对 `[1,]` 执行 `empty[input],42`，
+两者都没有输出，退出码为 5。[现有 rjaq 测试](../tests/flags.py)描述当前行为。
+修正实现时同步更新冲突的期望值，保留文件检查。
+
+另取 14 个待证任务中的 63 个例子，41 个完全一致，6 个仅标准错误不同，
+16 个标准输出或退出码不同。这 16 个在这两项上均与 jaq 一致。
+[任务用例](../tests/jq/audit.json)以 `probe.issue/NUMBER/CASE` 编号。
+其中三项原拟采用的负向测试会把 jq 本身判错。
+
+- [#839](https://github.com/Constantine3/rjaq/issues/839) 不能普遍要求先更新子节点。
+  对 `[1]` 执行 `.. |= {a: .}`，rjaq 输出 `{"a":[{"a":1}]}`，jq 报路径错误并以状态码 5 退出。
+- [#855](https://github.com/Constantine3/rjaq/issues/855) 必须允许 jq 只取更新器的首个结果。
+  对 `0` 执行 `. |= (17,23)`，jq 仅输出 `17`。重复目标仍会生效，
+  两者对 `(.,.) |= .+1` 都输出 `2`。
+- [#857](https://github.com/Constantine3/rjaq/issues/857) 必须保留 `//` 选中的路径。
+  对 `{"a":false,"b":true,"c":0}` 执行 `((.a,.b)//.c) |= 1`，
+  jq 只改变 `b`，rjaq 还会改变 `a`。
+
+上述逗号和管道的四个反例逐条单独执行时，标准输出和退出码都与 jq 一致。
+合并两条记录后，[`serial_records`](../src/main.rt) 遇到首次应用错误就退出，
+[jq 输入循环](https://github.com/jqlang/jq/blob/34f7186b86743a083a589741b6cea95293524108/src/main.c#L675-L730)可以继续处理下一个值。
+以 `-c` 执行 `.n`，分行输入 `{"n":1}`、`42`、`{"n":3}`。
+两者都报告中间值的错误，只有 jq 继续输出 `3` 并以状态码 0 退出。
+28 条 `probe.record/` 检查包括拆分后的八条输入，并区分求值错误、非法 JSON、显式终止和 `-e`。
+用串行策略验证工作线程行为之前，先重新核对该策略。
 
 ## 如何选用证据
 
@@ -75,11 +148,11 @@ rjaq、jaq 和 jq 均表现出这一差异。[索引证明](#提取计算索引)
 | `jq.pipe` | 只向下一个过滤器传递成功值，按顺序展开结果。 | [#818](https://github.com/Constantine3/rjaq/issues/818) |
 | `jq.select` | 谓词每产生一次真值就保留一次原始输入。 | [#819](https://github.com/Constantine3/rjaq/issues/819) |
 | `jq.map` | 迭代并执行过滤器，收集结果流。 | [#820](https://github.com/Constantine3/rjaq/issues/820) |
-| `jq.reduce` | 保持累加器分支、绑定顺序和空更新的语义。 | [#821](https://github.com/Constantine3/rjaq/issues/821) |
+| `jq.reduce` | 检查绑定顺序和累加器变化。当前分支模型与 jq 有差异。 | [#821](https://github.com/Constantine3/rjaq/issues/821) |
 | `jq.update` | 区分基于路径和无路径的更新、删除和重叠行为。 | [#825](https://github.com/Constantine3/rjaq/issues/825) |
 | `jq.recursion` | 明确终止或有限前缀条件，保持词法绑定。 | [#826](https://github.com/Constantine3/rjaq/issues/826) |
 | `jq.catch` | 保留成功前缀，区分求值错误和控制转移。 | [#827](https://github.com/Constantine3/rjaq/issues/827) |
-| `rjaq.stream` | 跨记录保留结果和首个失败。 | [#822](https://github.com/Constantine3/rjaq/issues/822) |
+| `rjaq.stream` | 跟踪读取和应用。当前遇到首个失败就停止的策略与 jq 有差异。 | [#822](https://github.com/Constantine3/rjaq/issues/822) |
 | `rjaq.planner` | 证明选中快速路径的适用条件与求值等价性。 | [#823](https://github.com/Constantine3/rjaq/issues/823) |
 | `rjaq.parallel` | 按序提交，回退后只接续一次。 | [#824](https://github.com/Constantine3/rjaq/issues/824) |
 
@@ -119,7 +192,7 @@ rjaq、jaq 和 jq 均表现出这一差异。[索引证明](#提取计算索引)
 固定非负数组下标的更新、可终止的零参数尾递归和普通的 `try … catch`。
 执行策略证明覆盖有限 JSON 输入的串行求值、带常量默认值的单字段投影，以及多核执行时的按序发布和串行回退。
 
-语义覆盖率为 12/13（92.31%）。[AnTT 模型](../proofs/Semantics.antt)定义有限 JSON 树、绑定栈及有序结果。
+模型证明覆盖率为 12/13（92.31%）。[AnTT 模型](../proofs/Semantics.antt)定义有限 JSON 树、绑定栈及有序结果。
 数值和字符串采用抽象表示，对象按顺序存储字段并假定键唯一。
 两条叶节点规则适用于任意载荷，包括借用的嵌套值。不能据此推断解析、数值精度或 rjaq 二进制扩展的语义已获证明。
 

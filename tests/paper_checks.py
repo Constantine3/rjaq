@@ -24,6 +24,20 @@ class Evidence(unittest.TestCase):
             for path in paper.PAIRS:
                 self.assertIn(f"printf '0\\n' | rjaq -c '{example[0]}'", paper.regular(path).decode().splitlines())
 
+    def test_historical_jq_comparison(self):
+        studies = paper.jq_results()
+        study = studies["model"]
+        self.assertEqual((study["cases"], study["exact"]), (163, 111))
+        self.assertEqual((len(study["stdout_or_exit"]), len(study["stderr_only"])), (28, 24))
+        self.assertEqual(set(study["stdout_or_exit"]) - set(study["also_match_jaq"]), {"jq.catch/16"})
+        self.assertEqual(len(studies["queue"]["issues"]), 14)
+        self.assertEqual(studies["queue"]["stdout_or_exit"], studies["queue"]["also_match_jaq"])
+        for group, exact, changed, messages in (("probe", 15, 8, 6), ("queue", 41, 16, 6),
+                                                ("record", 4, 10, 14), ("effect", 3, 21, 4)):
+            rows = studies[group]
+            self.assertEqual((rows["exact"], len(rows["stdout_or_exit"]), len(rows["stderr_only"])),
+                             (exact, changed, messages))
+
     def test_complete_worker_slice(self):
         study = paper.workers()
         for zh in (True, False):
@@ -66,6 +80,8 @@ class Evidence(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Match inline math"):
                     paper.outputs(None)
                 for path in (paper.semantics.MODEL, paper.printed_rules.MANIFEST, paper.printed_rules.CHECKER,
+                             "tests/jq/audit.json", "tests/jq/cases.jsonl", "tests/jq/gaps.jsonl", "tests/jq/modules.json",
+                             "tests/jq_source.py", "tests/jq_compatibility.py",
                              "src/eval.rt", "src/eval/product.rt",
                              "src/eval/update.rt", "src/eval/paths.rt", "src/builtins.rt",
                              "src/json.rt", "src/json/event_plan.rt", "src/ops.rt",
@@ -73,7 +89,8 @@ class Evidence(unittest.TestCase):
                              "src/validate.rt", "src/tests.rt",
                              "BUILD.bazel", "tests/agent_cli.py", "tests/flags.py"):
                     altered = snapshot.copy()
-                    altered[path] = original(path).decode() + "\n"
+                    # Keep JSON Lines parseable so the digest comparison is exercised.
+                    altered[path] = " " + original(path).decode() if path.endswith(".jsonl") else original(path).decode() + "\n"
                     with self.assertRaisesRegex(ValueError, "Stale paper/claims.json"):
                         paper.update(None)
 
@@ -182,6 +199,16 @@ class Papers(unittest.TestCase):
         self.enterContext(patch.object(pdf, "tools", return_value=nullcontext(None)))
         self.enterContext(patch.object(pdf, "load_comparison"))
         self.enterContext(patch.object(paper, "update"))
+
+    def test_latest_dated_study_sets_the_pdf_epoch(self):
+        evidence = {"schema": 1, "worker_experiment": {"date": "1970-01-02"},
+                    "stable_latency": None, "sha256": {}, "comparison": {"date": "1970-01-03"}}
+        self.assertEqual(pdf.measurement_epoch(evidence), 172800)
+        evidence["stable_latency"] = {"date": "1970-01-04"}
+        self.assertEqual(pdf.measurement_epoch(evidence), 259200)
+        evidence["comparison"] = {"date": "invalid"}
+        with self.assertRaises(ValueError):
+            pdf.measurement_epoch(evidence)
 
     def test_pinned_cache(self):
         url = "https://example.invalid/typst"

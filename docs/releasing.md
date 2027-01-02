@@ -14,6 +14,12 @@ Compare the proposed release with the last published stable tag. Choose the
 highest applicable change below. Roadmap targets remain provisional.
 Issue counts, elapsed time and a green build alone never trigger a release.
 
+Apply the [jq compatibility policy](compatibility.md#jq-compatibility-policy) first.
+Run the pinned comparison, review every affected discrepancy and block any
+new or wider difference. A version bump or migration note cannot waive this
+requirement. Recheck [upstream bugs](compatibility.md#upstream-bugs) on every jq upgrade.
+Report remaining limitations separately from model coverage.
+
 | Change users can verify | Version decision |
 | --- | --- |
 | Documentation, tests, CI, a benchmark refresh or internal refactoring alone | Keep the current version. |

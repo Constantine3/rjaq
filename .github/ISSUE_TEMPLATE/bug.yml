@@ -31,6 +31,7 @@ body:
       label: Expected behavior
       description: |
         If this used to work, include the last working version.
+        For a jq script, include the official jq result if available, including output before an error and the exit status.
     validations:
       required: true
   - type: textarea

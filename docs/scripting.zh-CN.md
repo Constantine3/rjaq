@@ -6,6 +6,11 @@
 
 [使用指南](guide.zh-CN.md) · [兼容性](compatibility.zh-CN.md#脚本调用选项) · [变更记录](../CHANGELOG.zh-CN.md)
 
+迁移 jq 脚本时[以官方 jq 为准](compatibility.zh-CN.md#jq-兼容原则)。
+测试空输入、多条记录以及出错后还有下一条记录的情况。
+除退出码外，还要比较失败前已经写出的字节。单独测试 rjaq 专有选项。
+假设行为完全一致前，先检查脚本是否依赖[上游缺陷](compatibility.zh-CN.md#上游缺陷)。
+
 ## 命令成功也可能写入不同的字节
 
 请在空的临时目录中执行以下命令，确保 PATH 中选中的是待检查的版本。

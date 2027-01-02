@@ -85,7 +85,8 @@ driver.repl = lambda *args: [dict(test='repl', passed=True)]
 driver.expected_suites = lambda **options: {'jaq/tests/repl.exp': (1, 1)}
 raise SystemExit(driver.main())
 """)
-        self.cli = "cli flags agent_cli streaming spill repl codecs roundtrip integers builtins semantics unicode".split()
+        self.cli = ("cli flags agent_cli streaming jq_compatibility spill repl codecs "
+                    "roundtrip integers builtins semantics unicode").split()
         for name in [*self.cli, "builtin_differential", "filters", "differential", "../scripts/check-dialect",
                      "../scripts/contract_coverage", "../scripts/semantic_coverage"]:
             (tests / (name + ".py")).write_text("""
@@ -124,6 +125,7 @@ if name == os.environ['FAIL']:
                 self.assertEqual(args[1:4], ["--reference", str(reference or self.pin), "--source"])
                 self.assertEqual([name for name, *_ in calls if name in self.cli or name == "builtin_differential"],
                                  [*self.cli, "builtin_differential"])
+                self.assertIn(["jq_compatibility", "./bazel-bin/rjaq"], calls)
                 for name, *args in calls:
                     if name in ("cli", "agent_cli", "codecs", "integers", "builtins", "semantics", "unicode",
                                 "builtin_differential"):
@@ -134,7 +136,7 @@ if name == os.environ['FAIL']:
         calls = self.dispatch("./scripts/ci.sh", "verify", fail="inventory")
         self.assertFalse(any(name == "filters" for name, *_ in calls))
         self.assertNotIn("CLI tests passed", (self.work / "reports/build.txt").read_text())
-        for failure in ("contract_coverage", "filters", "builtin_differential", "semantic_coverage"):
+        for failure in ("contract_coverage", "filters", "jq_compatibility", "builtin_differential", "semantic_coverage"):
             calls = self.dispatch("./scripts/ci.sh", "verify", fail=failure)
             self.assertEqual(calls[-1][0], failure)
             self.assertNotIn("CLI tests passed", (self.work / "reports/build.txt").read_text())
