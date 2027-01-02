@@ -99,7 +99,7 @@ replaying a copy of the manual with `--run-tests`.
 The pinned jaq source supplies the cases. Where expectations conflict,
 [the adapter](oracles.py) checks the original filter and input, records
 `jaq_match`, and requires the exact status, stdout and stderr from one
-of [104 pinned jq controls](../jq/cases.jsonl) or the
+of [112 pinned jq controls](../jq/cases.jsonl) or the
 [five extension cases](extensions.jsonl). The `format_urid_invalid` case
 uses the jaq-only `tobytes`. Its expected failure is checked separately
 against jq on `"%FF" | @urid` in `probe.urid/byte`.
@@ -109,7 +109,7 @@ output stream. The jq controls use a final newline to avoid the
 still sends the original input. Failing a control or unexpectedly
 matching the superseded result fails the suite.
 
-The replay copy keeps all 575 cases in order. For 16 runtime errors
+The replay copy keeps all 575 cases in order. For 18 runtime errors
 it checks the catch value and any preceding output. Four internal
 infinities keep their original expectations because `--run-tests` compares
 values before JSON serialization. The CLI comparison separately checks the

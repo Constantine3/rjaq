@@ -167,8 +167,8 @@ def fixtures(jaq_release=False, jaq=False):
     yield 'split("[[:space:]]+"; "")', "a  b\tc", ["a", "b", "c"]
     yield 'test("^(a|aa)*b$")', "a" * 4096, False
     yield 'strptime("%F %T %Q")', "1970-01-01 00:00:00 Europe/Vienna", [1970, 0, 1, 0, 0, 0, 4, 0]
-    yield "fromdate", "2000-02-29T03:30:00+03:30", 951782400
-    yield "todate", -0.25, "1969-12-31T23:59:59.75Z"
+    yield 'try fromdate catch null', "2000-02-29T03:30:00+03:30", 951782400 if jaq else None
+    yield "todate", -0.25, "1969-12-31T23:59:59.75Z" if jaq else "1969-12-31T23:59:59Z"
     yield "try fromdate catch null", "1900-02-29T00:00:00Z", None
     yield "[floor,round,ceil,rint,nearbyint]", -2.5, [-3, -3, -2, -2, -3]
     yield "[ilogb,logb,significand,modf,frexp]", -6.25, [2, 2, -1.5625, [-0.25, -6], [-0.78125, 3]]
@@ -215,8 +215,9 @@ def fixtures(jaq_release=False, jaq=False):
         ("1969-12-31T23:59:59.9999999Z", 0),
         ("2024-01-01T12:00:00+01:00[Europe/Paris]", 1704106800),
     ]:
-        yield "fromdate", stamp, seconds
-    yield "fromdate|todate", "-000001-01-01T00:00:00Z", "-000001-01-01T00:00:00Z"
+        yield "try fromdate catch null", stamp, seconds if jaq or stamp.endswith(":60Z") else None
+    early = "-000001-01-01T00:00:00Z"
+    yield "try (fromdate|todate) catch null", early, early if jaq else None
     yield 'strftime("%::z %:::z %N %_d %-m %^A %6Y")', 0, "+00:00:00 +00 000000000  1 1 THURSDAY 001970"
     yield 'strftime("%c %r %x %X")', 0, "1970 M01 1, Thu 00:00:00 12:00:00 AM 1970 M01 1 00:00:00"
     yield 'strptime("%s")', "-1", [1969, 11, 31, 23, 59, 59, 3, 364]

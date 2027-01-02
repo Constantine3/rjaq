@@ -929,26 +929,49 @@ fn toml_padded_decimals() {
 #[test]
 #[unconfined]
 fn negative_epoch_fractions() {
-    check("gmtime | mktime", "-0.5", &["-0.5"]);
-    check("gmtime | mktime", "-1.25", &["-1.25"]);
-    check("mktime", "[1969,11,31,23,59,59.9]", &["-0.1"]);
+    check("gmtime | .[:6]", "-0.5", &["[1969,11,31,23,59,59.5]"]);
+    check("gmtime | mktime", "-0.5", &["-1"]);
+    check("gmtime | mktime", "-1.25", &["-2"]);
+    check("mktime", "[1969,11,31,23,59,59.9]", &["-1"]);
 }
 
 #[test]
 #[unconfined]
 fn fractional_seconds_in_date_arrays() {
-    check("mktime", "[1970,0,1,0,0,1.2]", &["1.2"]);
-    check("mktime", "[1970,0,1,0,0,2.97733]", &["2.97733"]);
-    check("gmtime | mktime", "59.9", &["59.9"]);
+    check("mktime", "[1970,0,1,0,0,1.2]", &["1"]);
+    check("mktime", "[1970,0,1,0,0,2.97733]", &["2"]);
+    check("gmtime | mktime", "59.9", &["59"]);
+    check("mktime + (.[5] - (.[5]|floor))", "[1970,0,1,0,0,1.25]", &["1.25"]);
+}
+
+#[test]
+#[unconfined]
+fn short_dates_roll_over_before_range_checks() {
+    check(r#"strftime("%FT%TZ")"#, "[2024,2,15]", &[r#""2024-03-15T00:00:00Z""#]);
+    check("mktime", "[2024,8,21]", &["1726876800"]);
+    check(r#"strftime("%F")"#, "[2024,2]", &[r#""2024-02-29""#]);
+    check(r#"strftime("%F")"#, "[2024,1,29,24]", &[r#""2024-03-01""#]);
+    check("mktime", "[-5877985,0,2147625901]", &["1420070400"]);
+    check("mktime", "[2015,0,1,0,0,3e9]", &["4420070400"]);
+    check("try mktime catch .", "[2000,0,1,0,0,0,null]",
+          &[r#""mktime requires parsed datetime inputs""#]);
+    check("mktime", "[2000,0,1,0,0,0,0,0,null]", &["946684800"]);
 }
 
 #[test]
 #[unconfined]
 fn epoch_microseconds() {
-    check("todate | fromdate", "1.000001", &["1.000001"]);
-    check("todate | fromdate", "-1.000001", &["-1.000001"]);
-    check("todate | fromdate", "1.0000019", &["1.000001"]);
-    check("todate | fromdate", "-1.0000019", &["-1.000001"]);
+    check("todate | fromdate", "1.000001", &["1"]);
+    check("todate | fromdate", "-1.000001", &["-2"]);
+    check(r#"strftime("%FT%T%.fZ")"#, "1.0000019", &[r#""1970-01-01T00:00:01.000001Z""#]);
+    check(r#"strftime("%FT%T%.fZ")"#, "-1.0000019", &[r#""1969-12-31T23:59:58.999999Z""#]);
+    check("try fromdate catch null", r#""1970-01-01T00:00:01.123Z""#, &["null"]);
+    check(r#"strptime("%FT%T.%fZ") | mktime + (.[5] - (.[5]|floor))"#,
+          r#""1970-01-01T00:00:01.25Z""#, &["1.25"]);
+    check("gmtime[5]", "12.123456789", &["12.123456789"]);
+    check("gmtime[5]", "-0.0000001", &["59.9999999"]);
+    check("[todate,todateiso8601]", "[2024,2,15]",
+          &[r#"["2024-03-15T00:00:00Z","2024-03-15T00:00:00Z"]"#]);
 }
 
 #[test]

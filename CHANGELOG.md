@@ -8,6 +8,31 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking** — `fromdate` and `fromdateiso8601` take UTC timestamps
+  ending in whole seconds and `Z`, as in jq 1.8.2. Normalize offsets
+  to UTC before exporting. For fractional UTC input use
+  `strptime("%FT%T.%fZ") | mktime + (.[5] - (.[5] | floor))`.
+  Invalid days remain errors and a leap second stays in its original
+  date. See the [recorded differences](docs/compatibility.md#upstream-bugs).
+
+- **Breaking** — `todate` and `todateiso8601` format whole UTC
+  seconds, including dates supplied as arrays. For the previous
+  fractional display use `strftime("%FT%T%.fZ")`. Keep the input for
+  full precision. `gmtime` and `localtime` now carry the original
+  fractional second and reject nonnumeric inputs with jq diagnostics.
+  The supported years -9999 through 9999 include both full boundary
+  days. For local time, the limit applies after the timezone offset.
+
+- **Breaking** — `mktime`, `strftime` and `strflocaltime` accept short
+  date arrays, carry calendar overflow and validate up to eight fields.
+  January is month zero. A missing day means day zero of that month.
+  Supply a day explicitly and validate calendar bounds if overflow
+  should be an error. `mktime` now returns whole UTC seconds. Keep the
+  original timestamp for subsecond precision, or use
+  `mktime + (.[5] - (.[5] | floor))` on a full `gmtime` array. The
+  [upstream corrections](docs/compatibility.md#upstream-bugs) explain
+  negative timestamps and extreme field values.
+
 - Catch jq's original string errors for `startswith`, `endswith`,
   `ltrimstr`, `rtrimstr`, `explode` and ASCII case conversion. Use
   `strings` to skip other values instead of matching old messages.

@@ -3,6 +3,7 @@
 import argparse
 import itertools
 import json
+import math
 import os
 import subprocess
 
@@ -50,21 +51,46 @@ def check(candidate, reference, cases):
 
 
 def time_cases(batch):
-    # The pinned jaq drops fractional seconds in mktime before 1970.
-    # Use the original epoch for that field and compare all others exactly.
+    # jq's mktime consumes whole civil seconds. Use the original UTC
+    # instant independently of jaq's fractional extension. Keep the
+    # other fields in this mixed-format comparison.
     def epoch_result(stamp, reference):
-        if isinstance(stamp, float) and stamp < 0:
-            (iso, civil, _, formatted), = reference
-            return [[iso, civil, stamp, formatted]]
-        return reference
+        if stamp == 253402300799:
+            return [["9999-12-31T23:59:59Z", [9999, 11, 31, 23, 59, 59, 5, 364],
+                     stamp, "9999-12-31 23:59:59 UTC +0000 UTC"]]
+        if not isinstance(stamp, float):
+            return reference
+        (iso, civil, _, formatted), = reference
+        # jq adds the original fraction after converting the whole instant.
+        whole = math.floor(stamp)
+        civil[5] = whole % 60 + (stamp - whole)
+        return [[iso.removesuffix("Z").partition(".")[0] + "Z", civil, whole, formatted]]
 
-    # These decimal seconds lose a nanosecond when jaq splits the date
-    # array. Check the exact timestamp and formatted fraction independently.
+    def iso_result(row, reference):
+        # jq 1.8.2 accepts a UTC timestamp ending with whole seconds.
+        # Keep independent checks for the corrected leap second, padded
+        # year and invalid calendar day. The CLI tests compare both CLIs.
+        if row == "1970-01-01T00:00:60Z":
+            return [[59, "1970-01-01T00:00:59Z"]]
+        if row == "0000-01-01T00:00:00Z":
+            return [[-62167219200, row]]
+        if row == "9999-12-31T23:59:59Z":
+            return [[253402300799, row]]
+        if row == "2023-02-29T00:00:00Z":
+            return [{"error": f'date "{row}" is not a valid ISO 8601 datetime'}]
+        return [{"error": f'date "{row}" does not match format "%Y-%m-%dT%H:%M:%SZ"'}]
+
+    # Pin calendar normalization and whole seconds independently. jaq
+    # rejects short arrays and carry, and its %.f can lose nanoseconds.
     def civil_result(row, reference):
         exact = {
-            (1970, 0, 1, 0, 0, 1.222222): [1.222222, "1970-01-01 00:00:01.222222"],
-            (1969, 11, 31, 23, 59, 59.9): [-0.1, "1969-12-31 23:59:59.9"],
-            (2020, 0, 1, 0, 0, 1.999999999): [1577836801.999999, "2020-01-01 00:00:01.999999999"],
+            (1970, 0, 1, 0, 0, 0.123456789): [0, "1970-01-01 00:00:00.123456789"],
+            (1970, 0, 1, 0, 0, 1.222222): [1, "1970-01-01 00:00:01.222222"],
+            (1969, 11, 31, 23, 59, 59.9): [-1, "1969-12-31 23:59:59.9"],
+            (2020, 0, 1, 0, 0, 60): [1577836860, "2020-01-01 00:01:00"],
+            (2020, 0, 1, 0, 0, 1.999999999): [1577836801, "2020-01-01 00:00:01.999999999"],
+            (2023, 1, 29, 0, 0, 0): [1677628800, "2023-03-01 00:00:00"],
+            (1970, 0): [-86400, "1969-12-31 00:00:00"],
         }
         return [exact[tuple(row)]] if tuple(row) in exact else reference
 
@@ -98,6 +124,7 @@ def time_cases(batch):
             "2024-12-31t23:59:59.123456789012Z",
             "2024-07-15T10:11:12.5+00:00[UTC]",
         ],
+        expectation=iso_result,
     )
     batch(
         '[todate,gmtime,(gmtime|mktime),(strftime("%F %T %Q %z %Z"))]',
