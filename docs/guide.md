@@ -163,6 +163,11 @@ that destination unchanged. Earlier successful `-i` files stay updated.
 The cap applies to query results, including `--shape`, and allows a large
 input or intermediate value. Help, plans and diagnostics are separate.
 
+By default rjaq flushes the first result immediately and batches later
+results in an 8 KiB buffer. It flushes before waiting for more input and
+before exit. Use `--unbuffered` to flush every result. Staged grouped
+output and file replacement still wait for successful completion.
+
 ### Preview long strings
 
 Use `rjaq -c --truncate-strings 120 '{id,message}' log.jsonl` in the
@@ -1058,8 +1063,8 @@ XJON, YAML and TOML values that the pinned jaq version splits, changes
 or cannot read back. For YAML it also covers final line breaks, long keys
 and the scope of anchors across documents.
 
-This project targets the jaq CLI on x86-64 Linux. The Rust library APIs and
-browser playground are separate upstream products. The JSON reader accepts
+This project targets the jq CLI on x86-64 Linux. Use it for offline diagnostics
+in restricted environments while Rattle matures. The JSON reader accepts
 512 nested containers. Filter parsing rejects a depth of 512, including
 long chains of operators. Modules and some other formats have separate
 128-level limits. The codecs, regex engine, mathematical

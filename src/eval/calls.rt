@@ -343,7 +343,7 @@ pub(super) fn builtin(
         ("truncate_stream", 1) => stream::truncate(argument(args, 0)?, input, env, emit),
         ("error" | "error_empty", 0) => Err(Signal::Error(input.clone())),
         ("debug" | "stderr" | "debug_empty" | "stderr_empty", 0) => {
-            diagnostic(name.starts_with("debug"), input)?;
+            diagnostic(env, name.starts_with("debug"), input)?;
             if name.ends_with("_empty") {
                 Ok(())
             } else {
@@ -351,7 +351,7 @@ pub(super) fn builtin(
             }
         }
         ("debug", 1) => {
-            eval(argument(args, 0)?, input, env, &mut |v| diagnostic(true, v))?;
+            eval(argument(args, 0)?, input, env, &mut |v| diagnostic(env, true, v))?;
             emit(input)
         }
         ("halt" | "halt_error", 0..=1) => {
@@ -359,7 +359,7 @@ pub(super) fn builtin(
                 // Only a produced code prints the message. Its conversion
                 // may subsequently fail and be caught by the caller.
                 if name == "halt_error" && !matches!(input, Value::Null) {
-                    diagnostic(false, input)?;
+                    diagnostic(env, false, input)?;
                 }
                 let Value::Int(n) = code else {
                     return Err(builtins::type_error(code, "integer").into());
@@ -1204,7 +1204,8 @@ fn order_by<K: Drop>(
 }
 
 #[unconfined]
-fn diagnostic(debug: bool, value: &Value) -> Flow {
+fn diagnostic(env: &Env, debug: bool, value: &Value) -> Flow {
+    if let Some(output) = &env.runtime.pending { output.publish().map_err(Signal::Output)?; }
     use std::io::Write;
     if debug {
         eprintln!("[\"DEBUG:\", {}]", stringify(value));

@@ -258,3 +258,126 @@ whole-record evaluator. This includes malformed suffixes and structured
 errors. All matched, including 810 shared cases checked live against jq.
 The [proof scope](../semantics.md#filtering-before-a-slurped-reduction)
 describes the assumptions on row reads, reduction and final publication.
+
+## Batching output between input refills
+
+On 2027-01-02, [raw samples](../benchmarks/offline-logs/batches.jsonl)
+compared verified development builds [a9999f9](https://github.com/Constantine3/rjaq/commit/a9999f9a91368496c9bff9e2080636fbaac7e504)
+and [5f40f2c](https://github.com/Constantine3/rjaq/commit/5f40f2c7c47689f7e3dab4de9738dad88931ca16).
+The first row records executable SHA-256 digests. The input is the short
+19,800,000-byte file from the field study. Both builds use one CPU with
+file-backed stdin and a pipe for stdout. Run zero warms up each command,
+then five measured runs alternate order. Each result below is a median.
+First means the first complete line observed by the parent. The raw log
+gives the flags and filters, input size and SHA-256, expected output
+identity, exit status, wall, first and peak RSS per process. Both sides
+matched the pinned jq oracle including output order, with no stderr.
+
+| Case | Wall ms | First ms | Peak KiB |
+|---|---:|---:|---:|
+| nested | 255.08 → 179.73 | 4.11 → 4.35 | 2628 → 2888 |
+| unbuffered | 255.12 → 281.34 | 4.22 → 4.15 | 2628 → 2888 |
+| ordinary | 451.24 → 340.75 | 4.29 → 3.84 | 2884 → 2880 |
+| direct | 306.24 → 208.01 | 4.31 → 3.83 | 2628 → 2888 |
+| generator | 441.08 → 431.50 | 3.94 → 4.54 | 2884 → 2888 |
+| inputs | 378.96 → 271.20 | 4.25 → 2.85 | 2876 → 2880 |
+| raw | 126.62 → 56.35 | 1.84 → 1.79 | 2620 → 2880 |
+| single | 269.68 → 265.32 | 269.20 → 264.91 | 2884 → 2888 |
+
+The nested path improved by 75.35 ms, at a cost of 0.24 ms to first output
+and 260 KiB in peak RSS. Direct selection, ordinary reads, raw lines and
+`inputs` took less time. Only the ordinary control reduced peak RSS.
+The two-value generator showed a 0.60 ms first-result regression.
+`--unbuffered` increased elapsed time by 26.22 ms.
+
+Separate [write counts](../benchmarks/offline-logs/writes.json) from
+`strace -qq -c -e trace=write,writev` use the same short input with
+`-c .usage.total_tokens` and stdout sent to `/dev/null`. The labels
+`sfield` and `sout` identify the before and after binaries by digest.
+Default writes fell from 300,000 to 2,418, including the immediate first
+result and flushes before each input refill. Both unbuffered runs made
+300,000 writes. Tracing was off for the times above.
+
+Build each revision with `bazel build //:rjaq`, check the verdict and
+save the executables as `before` and `after`. Use the pinned jq binary.
+
+```sh
+python3 scripts/measure_logs.py output --jq "$JQ" \
+  --before ./before a9999f9a91368496c9bff9e2080636fbaac7e504 \
+  --after ./after 5f40f2c7c47689f7e3dab4de9738dad88931ca16 > batches.jsonl
+```
+
+## Bypassing the queue for unbuffered stdout
+
+On 2027-01-02 the [incremental run](../benchmarks/offline-logs/unbuffered.jsonl)
+compared verified development builds `5f40f2c` and
+`3c9af4d`. The change avoids allocating a shared pending
+writer for `--unbuffered` on stdout. The rest are controls. Methods,
+input and units are the same as in the preceding section, with five measured
+alternating pairs after warm-up, pinned to CPU 0. Every invocation in
+these three runs produced the pinned jq bytes, in order, without stderr.
+The first line of each log identifies executable revisions and SHA-256s.
+
+| Case | Wall ms | First ms | Peak KiB |
+|---|---:|---:|---:|
+| nested | 172.88 → 172.19 | 3.91 → 4.15 | 2888 → 2892 |
+| unbuffered | 264.12 → 263.22 | 3.99 → 4.05 | 2888 → 2892 |
+| ordinary | 342.27 → 334.60 | 3.98 → 3.75 | 2880 → 2884 |
+| direct | 203.65 → 200.07 | 2.98 → 4.06 | 2888 → 2892 |
+| generator | 331.75 → 327.65 | 3.66 → 4.31 | 2888 → 2892 |
+| inputs | 271.51 → 273.80 | 3.86 → 3.98 | 2880 → 2884 |
+| raw | 56.44 → 63.39 | 1.62 → 1.69 | 2880 → 2884 |
+| single | 261.47 → 268.94 | 261.07 → 268.51 | 2888 → 2892 |
+
+The unbuffered medians differ by less than one millisecond. The first
+line took longer and peak RSS increased by 4 KiB. Some unchanged paths
+moved more in either direction, so this run gives little evidence of a
+speedup. The `inputs`, raw and single-result controls were slower.
+
+A [direct comparison on CPU 0](../benchmarks/offline-logs/output-cpu0.jsonl)
+measures both changes together against `a9999f9`, before batching.
+
+| Case | Wall ms | First ms | Peak KiB |
+|---|---:|---:|---:|
+| nested | 259.51 → 179.58 | 4.39 → 4.36 | 2628 → 2892 |
+| unbuffered | 248.97 → 262.33 | 4.16 → 3.94 | 2628 → 2892 |
+| ordinary | 445.49 → 333.99 | 4.33 → 3.24 | 2884 → 2884 |
+| direct | 301.48 → 198.63 | 3.98 → 3.86 | 2628 → 2892 |
+| generator | 430.73 → 347.43 | 3.97 → 4.13 | 2884 → 2892 |
+| inputs | 383.84 → 274.36 | 3.84 → 4.59 | 2876 → 2884 |
+| raw | 129.90 → 65.25 | 1.99 → 1.76 | 2620 → 2884 |
+| single | 264.81 → 279.69 | 264.37 → 279.27 | 2884 → 2892 |
+
+The nested field took 79.93 ms less, with a 264 KiB increase in peak RSS.
+The unbuffered and single-result controls took 13.36 and 14.88 ms longer.
+The generator and `inputs` first lines arrived later. Only the ordinary
+control avoided a peak RSS increase.
+
+We also ran [the same pair on CPU 29](../benchmarks/offline-logs/output-final.jsonl)
+while other tests were running. Startup varied widely. Keep the results
+separate and avoid attributing those first-line differences to batching.
+
+| Case | Wall ms | First ms | Peak KiB |
+|---|---:|---:|---:|
+| nested | 349.81 → 264.22 | 86.54 → 80.50 | 2628 → 2892 |
+| unbuffered | 252.04 → 267.91 | 7.08 → 4.70 | 2628 → 2892 |
+| ordinary | 501.41 → 390.36 | 54.04 → 52.99 | 2884 → 2884 |
+| direct | 399.36 → 201.35 | 87.41 → 4.35 | 2628 → 2892 |
+| generator | 440.98 → 352.64 | 6.12 → 5.79 | 2884 → 2892 |
+| inputs | 382.86 → 272.47 | 3.88 → 3.83 | 2876 → 2884 |
+| raw | 131.75 → 63.52 | 2.04 → 1.85 | 2620 → 2884 |
+| single | 258.47 → 269.55 | 258.02 → 269.11 | 2884 → 2892 |
+
+Build and save the three executables as above. For each of the two CPUs
+use the corresponding available logical CPU on the reproduction host.
+
+```sh
+taskset -c 0 python3 scripts/measure_logs.py output --jq "$JQ" \
+  --before ./batched 5f40f2c7c47689f7e3dab4de9738dad88931ca16 \
+  --after ./final 3c9af4d8ee30bb79ee42203c6f1609fb80de3260 > unbuffered.jsonl
+for cpu in 0 29; do
+  taskset -c "$cpu" python3 scripts/measure_logs.py output --jq "$JQ" \
+    --before ./before a9999f9a91368496c9bff9e2080636fbaac7e504 \
+    --after ./final 3c9af4d8ee30bb79ee42203c6f1609fb80de3260 > "output-cpu$cpu.jsonl"
+done
+```

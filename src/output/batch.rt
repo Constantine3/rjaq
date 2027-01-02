@@ -1,0 +1,185 @@
+//! One bounded writer per output. The input adapter can publish pending
+//! results before blocking, including reads initiated inside a filter.
+use crate::cli::Failure;
+use std::cell::RefCell;
+use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::rc::Rc;
+
+#[derive(Drop)]
+struct State {
+    writer: BufWriter<Box<dyn Write + Drop + 'static>>,
+    failure: Option<Failure>,
+}
+
+#[derive(Clone, Drop)]
+pub(crate) struct Batch(Rc<RefCell<State>>);
+
+// A diagnostic inside a filter may publish the current sink, but keeping
+// a runtime around must never extend the lifetime of a staged file.
+#[derive(Drop)]
+pub(crate) struct Barrier(std::rc::Weak<RefCell<State>>);
+
+impl Barrier {
+    #[unconfined]
+    pub(crate) fn publish(&self) -> Result<(), Failure> {
+        if let Some(queue) = self.0.upgrade() { Batch(queue).publish()?; }
+        Ok(())
+    }
+}
+
+#[derive(Drop)]
+pub(crate) struct BeforeRead<R> {
+    input: R,
+    output: Option<Batch>,
+}
+
+impl Batch {
+    pub(crate) fn barrier(&self) -> Barrier {
+        Barrier(Rc::downgrade(&self.0))
+    }
+
+    #[unconfined]
+    pub(crate) fn new(writer: impl Write + Drop + 'static) -> Self {
+        let dest: Box<dyn Write + Drop + 'static> = Box::new(writer);
+        Self(Rc::new(RefCell::new(State { writer: BufWriter::new(dest), failure: None })))
+    }
+
+    #[unconfined]
+    pub(crate) fn reader<R: Read + Drop>(output: Option<&Self>, input: R) -> BufReader<BeforeRead<R>> {
+        BufReader::new(BeforeRead { input, output: output.cloned() })
+    }
+
+    #[unconfined]
+    pub(crate) fn publish(&self) -> Result<(), Failure> {
+        let mut state = self.0.borrow_mut();
+        if let Some(error) = &state.failure { return Err(error.clone()); }
+        if let Err(error) = state.writer.flush() {
+            let failure = crate::output_error(error);
+            state.failure = Some(failure.clone());
+            return Err(failure);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn failed(&self) -> bool {
+        self.0.borrow().failure.is_some()
+    }
+
+    #[unconfined]
+    pub(crate) fn finish(output: Option<&Self>, status: Result<i32, Failure>) -> Result<i32, Failure>
+        ensures returned { (s : _) → result ≡ Ok s → status ≡ Ok s }
+    {
+        settle(status, match output { Some(queue) => queue.publish(), None => Ok(()) })
+    }
+}
+
+impl Write for Batch {
+    #[unconfined]
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.borrow_mut().writer.write(bytes)
+    }
+
+    #[unconfined]
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.borrow_mut().writer.flush()
+    }
+}
+
+impl<R: Read + Drop> Read for BeforeRead<R> {
+    #[unconfined]
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        if bytes.is_empty() { return Ok(0); }
+        // Preserve the original write error (including 141) across the
+        // reader's conversion of all input I/O errors to exit 2.
+        if let Some(output) = &self.output {
+            output.publish().map_err(|_| io::Error::other("output failed"))?;
+        }
+        self.input.read(bytes)
+    }
+}
+
+#[inline]
+#[total]
+pub(crate) fn immediate(first: bool, unbuffered: bool) -> bool
+    ensures first_result { first ≡ true → result ≡ true }
+    ensures requested { unbuffered ≡ true → result ≡ true }
+    ensures later { first ≡ false → unbuffered ≡ false → result ≡ false }
+{
+    first || unbuffered
+}
+
+// An output failure publishing an earlier completed prefix precedes the
+// input or evaluation status that stopped the producer.
+#[inline]
+#[total]
+fn settle<T: Drop, E: Drop>(status: Result<T, E>, published: Result<(), E>) -> Result<T, E>
+    ensures outcome { specs.Published status published result }
+{
+    published?;
+    status
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[derive(Clone, Drop)]
+    struct Probe {
+        output: Rc<RefCell<Vec<u8>>>,
+        broken: Rc<Cell<bool>>,
+    }
+
+    impl Write for Probe {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            if self.broken.get() { return Err(io::Error::new(io::ErrorKind::BrokenPipe, "closed")); }
+            self.output.borrow_mut().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> { Ok(()) }
+    }
+
+    impl Read for Probe {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            assert_eq!(self.output.borrow().as_slice(), b"1\n2\n");
+            assert!(!self.broken.get());
+            Ok(0)
+        }
+    }
+
+    #[test]
+    #[unconfined]
+    fn refill_publishes_before_read_and_keeps_the_write_failure() {
+        let probe = Probe { output: Rc::new(RefCell::new(Vec::new())), broken: Rc::new(Cell::new(false)) };
+        let mut queue = Batch::new(probe.clone());
+        let mut source = Batch::reader(Some(&queue), probe.clone());
+        queue.write_all(b"1\n2\n").unwrap();
+        assert!(probe.output.borrow().is_empty());
+        assert_eq!(source.read(&mut [0u8]).unwrap(), 0);
+        queue.write_all(b"3\n").unwrap();
+        probe.broken.set(true);
+        assert!(source.read(&mut [0u8]).is_err());
+        assert!(queue.failed());
+        assert_eq!(Batch::finish(Some(&queue), Err((2, "input".to_string()))).unwrap_err().0, 141);
+        assert_eq!(probe.output.borrow().as_slice(), b"1\n2\n");
+    }
+
+    #[test]
+    #[unconfined]
+    fn flush_preserves_an_evaluation_failure_and_the_last_record() {
+        let probe = Probe { output: Rc::new(RefCell::new(Vec::new())), broken: Rc::new(Cell::new(false)) };
+        let mut queue = Batch::new(probe.clone());
+        queue.write_all(b"ok\n").unwrap();
+        let error = (5, "later".to_string());
+        assert_eq!(Batch::finish(Some(&queue), Err(error.clone())), Err(error));
+        assert_eq!(probe.output.borrow().as_slice(), b"ok\n");
+        let mut direct = Batch::reader(None, io::Cursor::new(b"ab".to_vec()));
+        assert_eq!(direct.read(&mut [0u8; 3]).unwrap(), 2);
+        assert_eq!(Batch::finish(None, Ok(4)), Ok(4));
+        assert_eq!(Batch::finish(None, Err((5, "read".to_string()))), Err((5, "read".to_string())));
+        assert!(immediate(true, false));
+        assert!(!immediate(false, false));
+        assert!(immediate(false, true));
+    }
+}

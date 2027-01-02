@@ -1,4 +1,6 @@
 //! Record formatting shared by stdout, --output and --in-place.
+mod batch;
+pub(crate) use batch::{Barrier, Batch, immediate};
 mod preview;
 mod stage;
 pub(crate) use stage::{Parts, Stage};

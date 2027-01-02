@@ -47,7 +47,24 @@ def logs(work):
         yield name, source, [flags, query]
 
 
-WORKLOADS = {"counters": counters, "append": append, "logs": logs}
+def output(work):
+    from measure_fields import FIELD, inputs
+
+    _, source, _ = next(inputs(work))
+    for name, args in [
+        ("nested", ["-c", FIELD]),
+        ("unbuffered", ["--unbuffered", "-c", FIELD]),
+        ("ordinary", ["-c", ". as $r | $r" + FIELD]),
+        ("direct", ["-c", "select(.id==1) | .z"]),
+        ("generator", ["-c", ".usage | .[]"]),
+        ("inputs", ["-nc", "inputs | .id"]),
+        ("raw", ["-Rr", "."]),
+        ("single", ["-nc", "reduce inputs as $r (0; . + $r.id)"]),
+    ]:
+        yield name, source, args
+
+
+WORKLOADS = {"counters": counters, "append": append, "logs": logs, "output": output}
 
 
 def measure(program, args, source, work, timeout=240, *, group_stats=False, observe=False):
