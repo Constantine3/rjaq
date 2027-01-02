@@ -38,7 +38,7 @@ from upstream import inventory
 # Keep the published inventory separate from the current source CLI.
 OPTIONS = dict(count=43, sha256="068fafad87b73a1287ee5d854daaba432e36cab27423dd26d78608cea374c71a")
 ROW_LIMIT_OPTIONS = dict(count=44, sha256="9e596a9531ed94ec80d63f388fa1870210d1833e3396292bc7216c63db035b56")
-SOURCE_OPTIONS = dict(count=49, sha256="5a88f0457b2f0e9925197ee730658c3b342dc39127fed5ff6c70c1a8c65d6a7d")
+SOURCE_OPTIONS = dict(count=50, sha256="966c09627d875cf44294ad2e2e58f08a56f9ed06acf445bb03ba544cd8e1ca19")
 
 
 def check_download_example(path, heading, tag):
@@ -653,6 +653,12 @@ class ForwardChecks(unittest.TestCase):
                 self.run_stage(bad)
         self.candidate.write_bytes(b"modified")
         with self.assertRaisesRegex(ValueError, "verdict"):
+            self.run_stage()
+
+    def test_forward_requires_jobs_inventory(self):
+        options = [name for name in discovery.OPTIONS if name != "--jobs"]
+        self.report["cases"][-1]["inventories"][1] = discovery.evidence(options)
+        with self.assertRaisesRegex(ValueError, "expected discovery"):
             self.run_stage()
 
     def test_forward_requires_both_slurp_transitions(self):
