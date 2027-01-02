@@ -1337,7 +1337,6 @@ class AgentCLI(unittest.TestCase):
             "def f: f; f |= .",
             "recurse(.) |= .",
             "while(true;.) |= .",
-            "def f: f, .; first(f)",
             "def f: [f]; f",
             "def f($n): f(f($n)); f(1)",
         ]:
@@ -1345,6 +1344,13 @@ class AgentCLI(unittest.TestCase):
                 p = run(self.program, ["-nc", query])
                 self.assertEqual((p.returncode, p.stdout), (5, b""))
                 self.assertIn(message, p.stderr)
+        p = run(self.program, ["-nc", "def f: f, .; first(f)"])
+        self.assertEqual((p.returncode, p.stdout), (5, b""))
+        self.assertIn(b"pending branch limit exceeded (16384)", p.stderr)
+        for program in filter(None, [self.program, self.jq]):
+            query = 'def f: "f", def g: "g", f, g; g; nth(10000; f)'
+            p = run(program, ["-nc", query])
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b'"f"\n', b""))
         query = "def f: [f]; if . == 0 then f else . end"
         p = run(self.program, ["-c", query], b"0\n1\n0\n2\n")
         self.assertEqual((p.returncode, p.stdout, p.stderr.count(message)), (5, b"1\n2\n", 2))

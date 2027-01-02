@@ -87,7 +87,7 @@ updates, folds and string interpolation. Modules are resolved with `-L`,
 
 rjaq limits nested function calls, argument bindings and recursive
 update steps to 256 active frames. The evaluator also limits each
-recursive filter to 256 pending comma branches. A function with
+recursive filter to 16,384 pending comma branches. A function with
 arguments can use several frames per call. Exceeding either limit
 raises an error that `try` can catch (status 5 if uncaught). Use `reduce` for
 accumulation or tail recursion for loops. A self call that the

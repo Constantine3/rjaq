@@ -30,7 +30,7 @@ where you can download the binaries and checksums. Dates are in UTC.
   text or provide a more specific reason.
 
 - **Breaking safeguard**. A filter exceeding 256 active call, argument
-  and recursive update frames, or 256 pending comma branches in one
+  and recursive update frames, or 16,384 pending comma branches in one
   recursive invocation, raises a catchable error. Uncaught errors
   return status 5. Rewrite deep recursive queries as `reduce` or use
   tail calls that reuse a frame. This limit is specific to rjaq.

@@ -102,8 +102,10 @@ pub(super) fn run(
             let v = owned.as_ref().unwrap_or(input);
             match e {
                 Expr::Comma(l, r) => {
-                    if calls::next_depth(stack.len()).is_none() {
-                        return Err(calls::DEPTH_ERROR.to_string().into());
+                    // Deferred comma branches live on the heap. Counting
+                    // them as active calls rejects productive generators.
+                    if stack.len() >= 16_384 {
+                        return Err("pending branch limit exceeded (16384)".to_string().into());
                     }
                     stack.push((&**r, owned.clone(), locals.clone()));
                     e = l;
