@@ -2936,6 +2936,24 @@ fn embedded_events_stop_before_an_incomplete_trailing_record() {
 
 #[test]
 #[unconfined]
+fn implode_identifies_the_first_invalid_integer() {
+    // Retain each original input. jq replaces every invalid scalar and
+    // continues through the array, including after the first surrogate.
+    for (input, expected) in [
+        ("[65,55296,1114112]", r#""A��""#),
+        ("[1114112]", r#""�""#),
+        ("[-256]", r#""�""#),
+        ("[-9223372036854775808]", r#""�""#),
+        ("[1.25]", r#""\u0001""#),
+        ("[55296,65,57343,66]", r#""�A�B""#),
+    ] {
+        check("try implode catch .", input, &[expected]);
+    }
+    check("implode | explode", "[-195,-169,0,1114111]", &["[65533,65533,0,1114111]"]);
+}
+
+#[test]
+#[unconfined]
 fn implode_converts_numeric_codepoints_and_reports_the_first_non_number() {
     check("implode | explode", "[-1,-0.5,-0,0.99,65.9,55296,57343,1114111.9,1114112]",
           &["[65533,65533,0,0,65,65533,65533,1114111,65533]"]);
@@ -2946,7 +2964,6 @@ fn implode_converts_numeric_codepoints_and_reports_the_first_non_number() {
           &[r#""string (\"bad\") can't be imploded, unicode codepoint needs to be numeric""#]);
     check("[nan] | try implode catch .", "null",
           &[r#""number (null) can't be imploded, unicode codepoint needs to be numeric""#]);
-    check("implode | explode", "[-195,-169,0,1114111]", &["[65533,65533,0,1114111]"]);
     check("tobytes | tostring | explode", "[195,169,0]", &["[233,0]"]);
 }
 
