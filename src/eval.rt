@@ -1156,26 +1156,31 @@ fn interpolate(
     text: &mut Vec<u8>,
     emit: &mut product::Item<'_>,
 ) -> Flow {
-    let Some((Expr::Literal(span), tail)) = parts.split_first() else {
+    // jq lowers a template to additions. The rightmost substitution runs
+    // first and each result restarts the filter to its left. Keep the
+    // accumulated suffix reversed so we never have to prepend or rerun it.
+    let Some((Expr::Literal(span), tail)) = parts.split_last() else {
         return Err("missing literal in interpolation".to_string().into());
     };
+    let start = text.len();
     crate::builtins::append_text(text, None, span)?;
-    let Some((head, more)) = tail.split_first() else {
-        return emit(Ok(&json::raw(text.clone())));
+    text.get_mut(start..).ok_or_else(|| "invalid interpolation span".to_string())?.reverse();
+    let Some((part, more)) = tail.split_last() else {
+        let mut bytes = text.clone();
+        bytes.reverse();
+        return emit(Ok(&json::raw(bytes)));
     };
-    // Each result of a generator starts with the same prefix.
-    let prefix = text.len();
-    product::each(head, input, env, &mut |v| {
-        text.truncate(prefix);
+    let suffix = text.len();
+    product::each(part, input, env, &mut |v| {
+        text.truncate(suffix);
         let status = v.and_then(|x| {
             crate::builtins::append_text(text, format, x).map_err(Signal::from)
         });
         if let Err(signal) = status {
-            return product::partners(&signal, emit, &mut |out| {
-                interpolate(format, more, input, env, &mut Vec::new(), out)
-            });
+            return emit(Err(signal));
         }
-        interpolate(format, more, input, env, text, emit)
+        text.get_mut(suffix..).ok_or_else(|| "invalid interpolation value".to_string())?.reverse();
+        calls::descend(env, &mut || interpolate(format, more, input, env, text, emit))
     })
 }
 

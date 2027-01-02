@@ -91,8 +91,12 @@ use `. as {event:{$id}} ?// {event:[{$id}]} | $id`. A catchable error
 while matching or evaluating the body tries the next pattern. A missing
 field can bind `null` successfully. Use `//` for a value default.
 
-Nested calls, argument bindings, suspended pattern matches and recursive
-updates share 256 active frames. A call with arguments can use several.
+String substitutions run from right to left. With inputs `1` and `2`,
+`rjaq -n '"\(input):\(input)"'` returns `"2:1"`. For the opposite order
+use `input as $a | input as $b | "\($a):\($b)"`.
+
+Nested calls, argument bindings, suspended pattern matches, substitutions
+and recursive updates share 256 active frames. A call with arguments can use several.
 Each recursive filter can have 16,384 pending comma branches. Exceeding
 either limit raises an error that `try` can catch (status 5 if uncaught).
 Use `reduce` for accumulation. Tail calls that reuse a frame can still loop forever.

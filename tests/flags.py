@@ -168,7 +168,7 @@ class Flags(unittest.TestCase):
         for op in [
             "empty + input", "empty + inputs", "empty + select(input)",
             "empty + (if input then . else empty end)",
-            "{a:input,b:empty}", r'"\(input)\(empty)"', 'error("E") + input',
+            "{a:input,b:empty}", r'"\(empty)\(input)"', 'error("E") + input',
             "1 + (empty + input)",
             # A literal-key prefix evaluates single fields without each.
             "{a:[input],b:empty}", "(empty + {a:[inputs]})",
@@ -184,7 +184,7 @@ class Flags(unittest.TestCase):
         for op in [
             "input + empty", "inputs + empty", "select(input) + empty",
             "(if input then . else empty end) + empty", "1 + (input + empty)",
-            "({a:[inputs]} + empty)",
+            "({a:[inputs]} + empty)", r'"\(input)\(empty)"',
         ]:
             p = subprocess.run([self.program, "-ce", f"({op}),42"], input=bad,
                                capture_output=True, timeout=10)
@@ -399,7 +399,7 @@ class Flags(unittest.TestCase):
                         ('label $o | (break $o) + error("cancel")', 'error("cancel")'),
                         ('11,(label $o | (break $o) + error("cancel"))', 'error("cancel")'),
                         ('label $o | {a:(10 | .[0]),b:[break $o]}', "10 | .[0]"),
-                        (r'label $o | "\(error("cancel"))\(break $o)"', 'error("cancel")'),
+                        (r'label $o | "\(break $o)\(error("cancel"))"', 'error("cancel")'),
                     ]:
                         error = run(control, "-c", edit)
                         self.assertEqual(error.returncode, 5)
@@ -724,7 +724,8 @@ class Flags(unittest.TestCase):
             ('error("L")+input', b'["L",[2,4,5]]\n'),
             ('{a:error("L"),b:input,c:empty}', b"[[2,4,5]]\n"),
             ('{(error("L")):input,b:input}', b'["L",[4,5]]\n'),
-            (r'"\(error("L"))\(input)\(empty)"', b"[[2,4,5]]\n"),
+            (r'"\(error("L"))\(input)\(empty)"', b"[[1,2,4,5]]\n"),
+            (r'"\(empty)\(input)\(error("R"))"', b'["R",[1,2,4,5]]\n'),
             ('{a:(error(9),input)} + empty', b"[[1,2,4,5]]\n"),
             ('[0,1,2,3,4][error(9),input] + empty', b"[[1,2,4,5]]\n"),
             ('first((1,error("L"))+(input,input))', b"[2,[2,4,5]]\n"),
@@ -2585,7 +2586,19 @@ class Flags(unittest.TestCase):
         self.check(["-nc", r'def @html: .; [@html "\(1)\(2)", @html "\([1])\([2])"]'],
                    expected=b'[3,[1,2]]\n')
         self.check(["-c", r'[@html "<\(.[])-\(1,2)>"]'], b'["&","<"]',
-                   b'["<&amp;-1>","<&amp;-2>","<&lt;-1>","<&lt;-2>"]\n')
+                   b'["<&amp;-1>","<&lt;-1>","<&amp;-2>","<&lt;-2>"]\n')
+
+    def test_interpolation_depth_and_cancellation(self):
+        self.check(["-nc", r'["\((input,input))\((input,input))",[inputs]]'],
+                   b"1 2 3 4 5 6 7 8\n", b'["21","31","54","64",[7,8]]\n')
+        self.check(["-nc", r'[label $o | "\(error("cancel"))\(break $o)"]'], expected=b"[]\n")
+        def template(n):
+            return '"' + r'\(.)' * n + '"'
+        self.check(["-nc", template(256)], expected=b'"' + b"null" * 256 + b'"\n')
+        self.check(["-nc", template(257)], status=5)
+        query = f'[try {template(257)} catch .,' + r'"\(42)"]'
+        self.check(["-nc", query], expected=b'["recursion depth limit exceeded (256)","42"]\n')
+        self.check(["-nc", 'def @f: .; @f ' + template(2048)], status=3)
         self.check(["-n", r'@missing "\(1)"'], status=3)
 
     def test_fold_stops_reading_when_the_consumer_finishes(self):
