@@ -208,7 +208,7 @@ impl Read for Joined {
                 if let Some(part) = bytes.get(..count) && let Some(&last) = part.last() {
                     let more = !self.remaining.is_empty();
                     self.boundary = join_boundary(self.json, more, last);
-                    if self.json && more {
+                    if more {
                         self.lines = self.lines.saturating_add(part.iter().filter(|b| **b == b'\n').count());
                     }
                 }
@@ -431,13 +431,13 @@ impl Program {
         let InputFile { active, path, format, opts, vars, plan } = file;
         let strategy = plan.strategy();
         json.operand = active.clone();
+        let line = std::rc::Rc::new(runtime::InputPosition::default());
+        json.jq_line = Some(line.clone());
         // Transactional output cannot commit after any record fails.
         status.location = if format == "json" && !opts.in_place && opts.output.is_none()
             && !opts.stream && !opts.seq
         {
-            let line = std::rc::Rc::new(runtime::InputPosition::default());
-            json.jq_line = Some(line.clone());
-            Some(Location { path: path.to_string(), active: active.clone(), line, structured: opts.json_errors })
+            Some(Location { path: path.to_string(), active: active.clone(), line: line.clone(), structured: opts.json_errors })
         } else { None };
         // Reset the input status, keeping the result count for a shared -o.
         status.last = 4;
@@ -470,6 +470,7 @@ impl Program {
                 use json::ArraySink;
                 let mut runtime = Runtime::new(vars, Vec::new());
                 runtime.active = active;
+                runtime.position = Some(line);
                 if opts.slurp {
                     if let Some(limit) = opts.max_group_bytes {
                         let stats = aggregate::Stats::default();
@@ -535,6 +536,7 @@ impl Program {
                 use json::ArraySink;
                 let mut runtime = Runtime::new(vars, Vec::new());
                 runtime.active = active;
+                runtime.position = Some(line);
                 if opts.slurp {
                     if let aggregate::Node::Folds(batch) = &mut root {
                         batch.begin();
@@ -593,6 +595,7 @@ impl Program {
         let stream = Records { reader: json, mode, format: format.to_string(), row_limit };
         let mut runtime = stream.runtime(vars, opts.slurp)?;
         runtime.active = active;
+        runtime.position = Some(line);
         runtime.null_input = opts.null_input;
         runtime.input_log = report.input.clone();
         // The row limit, like the JSON reader, records its own coordinates.
@@ -973,6 +976,9 @@ impl<R: Read + Drop + 'static> Records<R> {
         if self.format.as_str() == "raw" {
             let mut bytes = Vec::new();
             self.reader.inner_mut().read_to_end(&mut bytes).map_err(io_error)?;
+            let count = bytes.iter().filter(|b| **b == b'\n').count();
+            let tail = !bytes.is_empty() && bytes.last() != Some(&b'\n');
+            self.reader.advance_raw(count.saturating_add(usize::from(tail)));
             return Ok(cli::raw(bytes));
         }
         let mut values = Vec::new();
@@ -1002,8 +1008,10 @@ impl<R: Read + Drop + 'static> Records<R> {
                 .map_err(io_error)?
                 == 0
             {
+                self.reader.advance_raw(0);
                 return Ok(None);
             }
+            self.reader.advance_raw(1);
             if bytes.last() == Some(&delimiter) {
                 bytes.pop();
                 if delimiter == b'\n' && bytes.last() == Some(&b'\r') {
@@ -1013,7 +1021,11 @@ impl<R: Read + Drop + 'static> Records<R> {
             return Ok(Some(cli::raw(bytes)));
         }
         match &mut self.mode {
-            RecordMode::Events(events) => events.read(&mut self.reader),
+            RecordMode::Events(events) => {
+                let result = events.read(&mut self.reader);
+                self.reader.observe_line(matches!(&result, Ok(None)));
+                result
+            }
             RecordMode::Fields(fields) => self.reader.read_fields(fields),
             RecordMode::YamlStream(docs) => docs.next(self.reader.inner_mut()),
             RecordMode::Records(_) if self.format.as_str() != "json" =>

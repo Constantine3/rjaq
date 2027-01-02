@@ -873,6 +873,46 @@ class AgentCLI(unittest.TestCase):
                 self.assertEqual(json.loads(p.stderr)["byte"], 5)
 
 
+    def test_input_line_number_tracks_the_cursor_and_each_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "a").write_bytes(b'1\n\n2\n')
+            (root / "b").write_bytes(b'{\n"k":3\n}\n4\n')
+            (root / "empty").write_bytes(b"")
+            entry = "[input_filename,input_line_number,.]"
+            for flags, query, files in [
+                ("-c", entry, ["a", "b"]),
+                ("-nc", f"[input_line_number,(inputs|{entry}),input_line_number]", ["a", "b"]),
+                ("-sc", entry, ["a", "b"]),
+                ("-sc", entry, ["a", "empty"]),
+                ("-Rnc", f"[input_line_number,(inputs|{entry}),input_line_number]", ["a", "b"]),
+                ("-Rsc", entry, ["a", "b"]),
+                ("-c", f"{entry},(input|{entry})", ["a", "b"]),
+                ("-sc", "group_by(.) | map(length) | [input_line_number,.]", ["a"]),
+            ]:
+                args = [flags, query, *files]
+                p = run(self.program, args, cwd=root)
+                self.assertEqual((p.returncode, p.stderr), (0, b""), args)
+                if self.jq:
+                    control = run(self.jq, args, cwd=root)
+                    self.assertEqual((control.returncode, control.stdout, control.stderr), (0, p.stdout, b""), args)
+            p = run(self.program, ["-c", "--stream", "[input_line_number,.]", "a"], cwd=root)
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b'[1,[[],1]]\n[3,[[],2]]\n', b''))
+            p = run(self.program, ["-c", "-o", "hits", "select(input_line_number==3)", "a"], cwd=root)
+            self.assertEqual((p.returncode, (root / "hits").read_bytes()), (0, b"2\n"))
+            p = run(self.program, ["-ci", "input_line_number", "b"], cwd=root)
+            self.assertEqual((p.returncode, (root / "b").read_bytes()), (0, b"3\n4\n"))
+
+    def test_input_line_number_counts_the_unterminated_last_line(self):
+        # jq 1.8.2 counts only LFs. Later jq counts the physical line.
+        for flags in ("-c", "-Rc"):
+            for program, expected in [(self.program, b"1\n2\n"), (self.jq, b"1\n1\n")]:
+                if program:
+                    p = run(program, [flags, "input_line_number"], b"1\n2")
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
+        p = run(self.program, ["-nc", "first(inputs | select(input_line_number==3))"], b'0\n\n{"id":7}\nbad')
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b'{"id":7}\n', b""))
+
     def test_capabilities(self):
         names = OPTIONS
         p = self.run_unread(["--capabilities"], b'{"private":')
@@ -1904,7 +1944,7 @@ class AgentCLI(unittest.TestCase):
             self.assertFalse(reference_signatures(stable) - found)
         self.assertTrue({"builtins/0", "trimstr/1", "sum/0", "sum/1", "fromstream/1",
                          "tostream/0", "truncate_stream/1", "@html/0", "recurse/2",
-                         "true/0", "false/0", "null/0", "empty/0"} <= set(entries))
+                         "true/0", "false/0", "null/0", "empty/0", "input_line_number/0"} <= set(entries))
         for name, arity in [("builtins", 1), ("length", 1), ("range", 4), ("rjaq_missing", 0)]:
             probe(self.program, name, arity, False)
 

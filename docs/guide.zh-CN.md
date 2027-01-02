@@ -111,6 +111,15 @@ rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 # ["id-0","id-1","id-2"]
 ```
 
+### 定位并取回记录
+
+用 `rjaq -c 'select(.level=="error") | {file:input_filename,line:input_line_number,id}' log.jsonl`
+定位 JSONL 中的错误。取回第 42 行可用
+`rjaq -nc 'first(inputs | select(input_line_number==42))' log.jsonl`。
+开发版对每个文件单独计算物理行号，计入空行以及末尾没有换行符的最后一行。
+多行值使用结束行号。首次读取前行号为零。再次调用 `input` 前请先保存行号。
+两条命令应使用同一份导出文件。
+
 ### 在分隔符数据中保留字符串标识符
 
 没有引号的字段可能被读成数字或布尔值，空字段会被读成 `null`。

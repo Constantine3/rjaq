@@ -8,6 +8,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- Locate a result using jq's `input_filename` and `input_line_number`.
+  The latter starts at zero before the first read and counts the physical
+  final line even [without an LF](docs/compatibility.md#upstream-bugs).
+
 - **Breaking fix**. Dynamic lookups and path discovery now run the
   rightmost index generator first, before evaluating the base.
   `empty[input]` can fail and `(.[])[1,0]` selects column 1 from every
