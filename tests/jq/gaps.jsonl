@@ -407,7 +407,6 @@
 ["probe.effect/bad-right", "exit", 0]
 ["probe.effect/bad-right", "stdout", "42\n"]
 ["probe.effect/bad-right", "stderr", ""]
-["probe.effect/stop-left", "stderr", "null"]
 ["probe.effect/stop-right", "exit", 0]
 ["probe.effect/stop-right", "stdout", "42\n"]
 ["probe.effect/outer-left", "stdout", ""]

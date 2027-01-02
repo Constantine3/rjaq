@@ -347,7 +347,7 @@ pub(super) fn builtin(
             let mut exit = |code: &Value| {
                 // Only a produced code prints the message. Its conversion
                 // may subsequently fail and be caught by the caller.
-                if name == "halt_error" {
+                if name == "halt_error" && !matches!(input, Value::Null) {
                     diagnostic(false, input)?;
                 }
                 let Value::Int(n) = code else {

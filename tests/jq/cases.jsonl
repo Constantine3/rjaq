@@ -1286,3 +1286,7 @@
 ["probe.key-type/reduce", "-nc", "reduce inputs as $r ({}; .[$r.k] += 1)", "{\"k\":\"a\"}\n{\"k\":null}\n", [5, "", "jq: error (at <stdin>:2): Cannot index object with null (null)\n"]]
 ["probe.key-type/preview", "-c", ".[\"abcdefgh0123456789abcdefgh0123456789\"]", "[]\n", [5, "", "jq: error (at <stdin>:1): Cannot index array with string (\"abcdefgh0123456789abcdef...\")\n"]]
 ["probe.key-type/assignment", "-c", "try (.[true] = 3) catch .", "{}\nnull\n", [0, "\"Cannot index object with boolean (true)\"\n\"Cannot index null with boolean (true)\"\n", ""]]
+["probe.halt-diagnostic/null", "-nc", "halt_error(7)", "", [7, "", ""]]
+["probe.halt-diagnostic/explicit", "-c", "halt_error", "null\n", [5, "", ""]]
+["probe.halt-diagnostic/text", "-nc", "\"null\" | halt_error(7)", "", [7, "", "null"]]
+["probe.halt-diagnostic/stderr", "-c", "stderr", "null\n", [0, "null\n", "null"]]

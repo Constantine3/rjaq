@@ -8,6 +8,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking fix**. `null | halt_error(7)` exits with status 7 without
+  printing a message. Use `"null" | halt_error(7)` to print the literal
+  text or provide a more specific reason.
+
 - **Breaking safeguard**. A filter exceeding 256 active call, argument
   and recursive update frames, or 256 pending comma branches in one
   recursive invocation, raises a catchable error. Uncaught errors
