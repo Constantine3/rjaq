@@ -8,6 +8,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- Check the `-i` and `-o` [rename condition](docs/semantics.md#replacing-a-file-after-a-successful-write)
+  in Rattle. A failed write, flush or mode copy blocks that replacement.
+  Earlier files stay committed. A successful `-e` edit can still exit 1 or 4.
+
 - Keep `--unbuffered` on stdout independent of the new queue. The
   [full comparison](docs/ai-benchmarks.md#bypassing-the-queue-for-unbuffered-stdout) still shows a cost for per-result flushing.
 

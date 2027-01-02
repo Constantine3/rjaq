@@ -37,6 +37,7 @@ CONTROLS = {
 # A local obligation can reject a production fault without establishing
 # a full rule. Only a separate correspondence can earn printed credit.
 LOCAL_CONTROLS = (
+    "local.install/rename-on-error",
     "local.publish/lost-write-error",
     "local.leaf/inverted-hit",
     "local.column/lost-prefix",

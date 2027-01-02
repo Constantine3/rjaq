@@ -577,6 +577,62 @@ class AgentCLI(unittest.TestCase):
             check("keep.json", ["a.json", "b.json"], query='if . == 2 then error("stop") else . end',
                   failed_input="b.json", category="evaluation", code=5)
 
+    def test_failed_in_place_stages_preserve_the_directory_entry(self):
+        def limit_file():
+            # The first output reaches the staging file. The buffered second
+            # record cannot be flushed. Keep diagnostics on a pipe.
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (2, 2))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "log.json"
+            source.touch(mode=0o640)
+            alias = root / "link.json"
+            alias.symlink_to(source.name)
+            os.link(source, root / "other.json")
+            (root / ".rjaq-in-sentinel.tmp").write_bytes(b"keep")
+
+            def snapshot():
+                return {p.name: (p.lstat().st_ino, p.lstat().st_mode, p.lstat().st_nlink,
+                                 p.lstat().st_mtime_ns, p.read_bytes()) for p in root.iterdir()}
+
+            for query, data, args, status, prepare in [
+                (".+1", b"1\n{", [], 5, None),
+                ("2/.", b"1\n0\n3\n", [], 5, None),
+                ('if .==2 then error("late") else .+1 end', b"1\n2\n", [], 5, None),
+                ('if .==2 then "abort" | halt_error(7) else . end', b"1\n2\n", [], 7, None),
+                (".+1", b"1\n2\n", [], 2, limit_file),
+            ]:
+                for target in [source, alias]:
+                    with self.subTest(query=query, args=args, target=target.name):
+                        source.write_bytes(data)
+                        before = snapshot()
+                        p = subprocess.run([self.program, "-ci", *args, query, target],
+                                           input=b"", capture_output=True, timeout=10, preexec_fn=prepare)
+                        self.assertEqual((p.returncode, p.stdout), (status, b""), p.stderr)
+                        self.assertTrue(p.stderr)
+                        self.assertEqual(snapshot(), before)
+
+    def test_in_place_commit_is_per_file_and_precedes_exit_status(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b, c = [Path(tmp, name) for name in ("a", "b", "c")]
+            for path, data in [(a, b"1\n"), (b, b"1\n0\n"), (c, b"1\n")]:
+                path.write_bytes(data)
+                path.chmod(0o640)
+            original = b.stat().st_ino
+            p = run(self.program, ["-ci", "2/.", a, b, c])
+            self.assertEqual((p.returncode, p.stdout), (5, b""))
+            self.assertEqual([f.read_bytes() for f in (a, b, c)], [b"2\n", b"1\n0\n", b"1\n"])
+            self.assertEqual(b.stat().st_ino, original)
+            for query, code, output in [("false", 1, b"false\n"), ("null", 1, b"null\n"), ("empty", 4, b"")]:
+                a.write_bytes(b"42\n")
+                p = run(self.program, ["-cei", query, a])
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (code, b"", b""))
+                self.assertEqual(a.read_bytes(), output)
+                self.assertEqual(a.stat().st_mode & 0o777, 0o640)
+            self.assertEqual(set(Path(tmp).iterdir()), {a, b, c})
+
     def test_output_write_diagnostics(self):
         program = os.path.abspath(self.program) if os.path.dirname(self.program) else self.program
         dest = "./out.json"
@@ -2585,7 +2641,7 @@ class AgentCLI(unittest.TestCase):
             (["-nrc", '1,2,inputs'], b"", b"1\n2\n", b""),
             (["-nrc", '1,2,inputs', "-"], b"3\n4\n", b"1\n2\n3\n4\n", b""),
             (["-jc", ".[]"], b'["a","bc","d"]\n', b"abcd", b""),
-            (["--skip-invalid", "-c", "."], b"1\n2\n", b"1\n2\n", b""),
+            (["-c", "select(.>0)"], b"1\n0\n2\n", b"1\n2\n", b""),
             (["-Rr", "."], b"ab\ncd\n", b"ab\ncd\n", b""),
             (["--unbuffered", "-c", ".[]"], b"[1,2,3]\n", b"1\n2\n3\n", b""),
             (["-c", "."], b"1\n2\n[3,", b"1\n2\n", b"4]\n"),
@@ -2615,7 +2671,7 @@ class AgentCLI(unittest.TestCase):
         for flags, query, data, prefix, status, reason in [
             ([], ".", b"1\n2\n[1,]", b"1\n2\n", 5, b"parse error"),
             ([], ".n", b'{"n":1}\n{"n":2}\n[]\n{"n":3}\n', b"1\n2\n", 5, b"Cannot index array"),
-            (["--max-output-bytes", "4"], ".", b"1\n2\n3\n", b"1\n2\n", 5, b"output"),
+            ([], 'if .==3 then error("late") else . end', b"1\n2\n3\n", b"1\n2\n", 5, b"late"),
             (["-n"], "1,2,halt", b"", b"1\n2\n", 0, b""),
             (["-n"], '1,2,("stop" | halt_error(7))', b"", b"1\n2\n", 7, b"stop"),
             (["-n"], "1,2,(3|debug)", b"", b"1\n2\n", 0, b"DEBUG"),

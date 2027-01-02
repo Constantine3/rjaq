@@ -209,6 +209,7 @@ src/main.rt	file_exit_status	0	2	1	fd2ae99e58463cc77931bd0ab29c2756194e302f01a57
 src/main.rt	impl < 'a > FileResults < 'a >::complete	0	2	1	5a15bb9c92d80df492f259c19a0cbfc185ebba54be5aa31764bb827d602cebf5
 src/main.rt	impl < 'a > FileResults < 'a >::record	0	2	0	7469d4e983102dc0672756bc01d8c2e2291e8f5e9ccbf65a3ca9ccd1adb4f7b5
 src/main.rt	impl < 'a > FileResults < 'a >::send	0	2	0	a5ddbe91caf2b5355d2c19fe358b53d12e3d306124d08954c53edaee7d61165c
+src/main.rt	install	0	4	0	15eceea01acc1613366fa6a561df9fc246e0e19c82da29da27918d285774ef85
 src/main.rt	io_error	0	1	0	a63a99fdacc9f41b7ba7dd1b0f72fcccae04e17a84bd7640e01d36dfb9d98ae6
 src/main.rt	join_boundary	0	4	1	c46bc04eecf3d736a66bfa17092c4a8807721e8f6943f145974e792e57a44022
 src/main.rt	output_error	0	3	0	ce633718c6f00810cccae1e721e835ce6337ec6fd4defaff8dde42b509b77edc
