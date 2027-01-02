@@ -981,6 +981,9 @@ class Flags(unittest.TestCase):
                             self.assertEqual((p.returncode, p.stdout), (report["status"], b"" if edit else prefix))
                             if flags:
                                 self.assertEqual(json.loads(p.stderr), report)
+                            elif not edit and byte == 3:
+                                detail = "Expected another array element at line 1, column 4"
+                                self.assertEqual(p.stderr, f"jq: error (at {src}:1): {detail}\n".encode())
                             elif not edit and byte == 1:
                                 kind = "parse error" if prefix else f"error (at {src}:1)"
                                 expected = f"jq: {kind}: Unfinished JSON term at EOF at line 2, column 1\n"

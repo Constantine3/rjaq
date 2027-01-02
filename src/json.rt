@@ -962,10 +962,16 @@ impl<R: Read + Drop> Stream<R> {
                 }
             }
             let mut message = format!("input starting at line {}: {}", first, e);
-            let literal = e.starts_with("invalid JSON literal at byte ");
-            if (literal || e.starts_with("invalid numeric literal at byte "))
-                && let Some(line) = &self.jq_line
+            let kind = if e.starts_with("invalid JSON literal at byte ") {
+                Some("Invalid literal")
+            } else if e.starts_with("invalid numeric literal at byte ")
+                || e.starts_with("expected byte string at byte ")
             {
+                Some("Invalid numeric literal")
+            } else if self.reader.trailing_array_comma {
+                Some("Expected another array element")
+            } else { None };
+            if let (Some(kind), Some(line)) = (kind, &self.jq_line) {
                 let r = &self.reader;
                 let row = line.line.get().unwrap_or(first);
                 let column = r.base.saturating_add(r.pos).saturating_sub(r.line_start);
@@ -974,7 +980,6 @@ impl<R: Read + Drop> Stream<R> {
                     Some(_) => ("", row, column.saturating_add(1)),
                     None => (" at EOF", row, column),
                 };
-                let kind = if literal { "Invalid literal" } else { "Invalid numeric literal" };
                 let detail = format!("{}{} at line {}, column {}", kind, suffix, at, col);
                 let outer = if line.from_filter.get() {
                     message = detail.clone();
@@ -993,12 +998,6 @@ impl<R: Read + Drop> Stream<R> {
                     Some(row.saturating_sub(1))
                 } else { None };
                 *line.parse.borrow_mut() = Some((message.clone(), detail, at));
-            } else if self.reader.trailing_array_comma && let Some(line) = &self.jq_line {
-                let r = &self.reader;
-                let column = r.base.saturating_add(r.pos).saturating_sub(r.line_start).saturating_add(1);
-                *line.parse.borrow_mut() = Some((message.clone(), format!(
-                    "Expected another array element at line {}, column {}", line.line.get().unwrap_or(first), column,
-                ), None));
             }
             self.diagnostics.record(&message, position, None);
             (5, message)
@@ -1484,7 +1483,9 @@ impl<S: Source> Reader<S> {
             };
             let retain = !matches!(child, Keep::Skip);
             let item = self.value(depth, child).map_err(|e| {
-                if index != 0 && self.text.buffer().get(self.pos) == Some(&b']') {
+                if index != 0 && e.starts_with("expected JSON value at byte ")
+                    && self.text.buffer().get(self.pos) == Some(&b']')
+                {
                     self.trailing_array_comma = true;
                 }
                 e
@@ -1854,7 +1855,13 @@ impl<S: Source> Reader<S> {
             if self.embedded() {
                 return Err(self.error_at("value expected", self.offset().saturating_sub(1)));
             }
-            return Err(self.error("expected byte string"));
+            // A bare word beginning with b is not a byte string. Preserve
+            // the XJON byte offset but locate the entire token for jq.
+            let error = self.error("expected byte string");
+            if matches!(self.syntax, Syntax::Input) {
+                while !events::boundary(self.peek(), false) { self.advance(1); }
+            }
+            return Err(error);
         }
         let mut out = Vec::new();
         while let Some(byte) = self.peek() {

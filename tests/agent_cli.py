@@ -1657,6 +1657,9 @@ class AgentCLI(unittest.TestCase):
                     if detail.startswith('"'):
                         detail = json.loads(detail)
                     expected = f"jq: error (at {at}): {detail}\n"
+                elif data == b'{"x":2}\n{bad}':
+                    self.assertEqual(event["message"], "input starting at line 2: expected byte string at byte 2")
+                    expected = "jq: parse error: Invalid numeric literal at line 2, column 5\n"
                 else:
                     expected = f"Error: {event['message']}\n"
                 self.assertEqual(default.stderr, expected.encode())
@@ -1725,6 +1728,26 @@ class AgentCLI(unittest.TestCase):
                 line = 0 if program == self.jq and data == b"0" else 1
                 self.assertEqual((result.returncode, result.stdout), (5, b""))
                 self.assertIn(f"(at <stdin>:{line})".encode(), result.stderr)
+
+    def test_parse_coordinates_in_a_filter_and_at_a_record_boundary(self):
+        for program in filter(None, [self.program, self.jq]):
+            for data, expected in [
+                (b"[1,]\n", b"Expected another array element at line 1, column 4"),
+                (b"{bad}\n", b"Invalid numeric literal at line 1, column 5"),
+                (b"[0,bad]\n", b"Invalid numeric literal at line 1, column 7"),
+                (b"[0,NaN1]\n", b"Invalid numeric literal at line 1, column 8"),
+                (b"b" + b"x" * 131072, b"Invalid numeric literal at EOF at line 1, column 131073"),
+            ]:
+                with self.subTest(program=program, data=data[:10]):
+                    p = run(program, ["-c", "."], data)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (5, b"", b"jq: parse error: " + expected + b"\n"))
+                    p = run(program, ["-nr", "try input catch ."], data)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected + b"\n", b""))
+            # 1.8.2 forgets to count an unterminated final line in the header.
+            p = run(program, ["-nce", "empty[input],42"], b"[1,]")
+            row = 0 if program == self.jq else 1
+            error = f"jq: error (at <stdin>:{row}): Expected another array element at line 1, column 4\n"
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (5, b"", error.encode()))
 
     def test_truncated_records_are_input_errors(self):
         for codec, data in [("json", b"["), ("json", b'{"n":'), ("json", b'"\\u123')]:
@@ -1946,9 +1969,11 @@ class AgentCLI(unittest.TestCase):
                         self.assertEqual(event, expected)
                     elif io:
                         self.assertTrue(p.stderr.startswith(b"Error: .: "), p.stderr)
+                    elif not edit:
+                        detail = "Expected another array element at line 1, column 4"
+                        self.assertEqual(p.stderr, f"jq: error (at {source}:1): {detail}\n".encode())
                     else:
-                        prefix = "" if source == "<stdin>" else source + ": "
-                        self.assertEqual(p.stderr, f"Error: {prefix}{message}\n".encode())
+                        self.assertEqual(p.stderr, f"Error: {source}: {message}\n".encode())
 
         for op in ("reduce", "foreach"):
             for init in ("input", "inputs", "empty", "0"):
@@ -2066,7 +2091,12 @@ class AgentCLI(unittest.TestCase):
                     if name.endswith(".json"):
                         expected.update(line=2 if name == "prefix.json" else 1, byte=3)
                 self.assertEqual(event, expected)
-                self.assertEqual(plain, f"Error: {name}: {message}\n".encode())
+                if not edit and name.endswith(".json"):
+                    row = expected["line"]
+                    detail = f"Expected another array element at line {row}, column 4"
+                    self.assertEqual(plain, f"jq: error (at {name}:{row}): {detail}\n".encode())
+                else:
+                    self.assertEqual(plain, f"Error: {name}: {message}\n".encode())
                 return message
 
             for name in ("bad.json", "."):

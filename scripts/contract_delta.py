@@ -133,6 +133,12 @@ def observation_predecessor(row):
     }:
         # The 20KB nested value is recorded by digest, including its header.
         prior = {"bytes": 20077, "sha256": "dec17c9c15a3e916a7f6894ff06857e1d787d8888808c6d1d18835ab2c983fec"}
+    elif name == "probe.effect/index" and value == (
+        "jq: error (at <stdin>:1): Expected another array element at line 1, column 4\n"
+    ):
+        # jq 1.8.2 reports line 0 for a first record without LF. The
+        # upstream reader now counts that record. Keep both observations.
+        prior = "Error: input starting at line 1: expected JSON value at byte 3\n"
     elif name in ("jq.reduce/8", "jq.reduce/13") and value == "jq: error (at <stdin>:1) (not a string): 2\n":
         prior = "Error: 2\n"
     elif name in {

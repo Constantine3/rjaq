@@ -8,6 +8,12 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking** — plain diagnostics for a bare word such as `{bad}`
+  and the message caught by `try input` after a trailing comma now give
+  jq's line and column. A final record counts even without a newline.
+  Replace string matching on the old message with `--json-errors` and
+  its `invalid_input` code, line and record-relative byte offset.
+
 - jq filters and JSON input now accept decimals such as `.5`, `-.25`,
   `1.` and `1.e3`. Output supplies the digits required by JSON. Use
   `.["5"]` to read a field named `5`. Delimited fields such as `.5`

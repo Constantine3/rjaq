@@ -185,7 +185,11 @@ there is no final LF. The [upstream reader](https://github.com/jqlang/jq/blob/f1
 counts the unfinished line. rjaq reports line one with or without LF.
 For `printf '1\n2' | jq 'input_line_number'`, jq 1.8.2 prints `1` twice.
 rjaq and the corrected upstream reader print `1` then `2`, so a lookup can
-retrieve the right record. The same difference applies to `-R`.
+retrieve the right record. The same difference applies to `-R`. For
+`printf '[1,]' | jq -nce 'empty[input],42'`, both diagnostics identify
+line 1, column 4. The header in jq 1.8.2 says `<stdin>:0`. rjaq follows
+the corrected reader and prints `<stdin>:1`. The exact `probe.effect/index`
+difference remains visible in the pinned replay.
 [The CLI regression](../tests/agent_cli.py) checks both results. Each
 [jaq control](../tests/upstream/README.md) compares the bare input with
 the pinned jq result for the same value followed by LF.
