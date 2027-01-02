@@ -2017,11 +2017,21 @@ fn update_a_selected_base_once() {
 
 #[test]
 #[unconfined]
-fn recurse_updates_parents_before_following_edges() {
+fn recurse_updates_follow_the_original_paths() {
+    check(
+        r#"(.. | objects | select(.b | type=="array") | .b) |= .[0]"#,
+        r#"{"a":{"b":[1,{"b":3}]}}"#,
+        &[r#"{"a":{"b":1}}"#],
+    );
+    check(
+        r#"try (.. |= {a:.}) catch ."#,
+        "[1]",
+        &[r#""Cannot index object with number (0)""#],
+    );
     check(
         r#"recurse(.[]?; true) |= if type=="array" then .+[42] else .+1 end"#,
         "[1,[2]]",
-        &["[2,[3,43],43]"],
+        &["[2,[3,42],42]"],
     );
     check(
         r#".. |= if type=="array" then .+[42] else .+1 end"#,

@@ -8,6 +8,14 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking** — Updates through `..`, `recurse` and pipes select paths
+  from the original input. They edit each selected value in the current
+  document, including parents before children. Newly added children stay
+  untouched. Changing a parent to a type that cannot accept its original
+  child path now raises an error. Use `walk(f)` to process children
+  before their parents. Recursive path selectors now report the depth
+  limit instead of exhausting the stack.
+
 - **Breaking** — For `path`, `del` and assignments, `left // right`
   now keeps only the paths of truthy results on the left, without
   evaluating their selectors twice. The fallback runs only when the

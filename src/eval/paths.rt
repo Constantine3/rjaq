@@ -630,11 +630,14 @@ fn walk_trace(
     }
 }
 
-fn descend(v: &Value, p: &mut Vec<Value>, emit: &mut Trace<'_>) -> Flow {
+fn descend(v: &Value, depth: usize, p: &mut Vec<Value>, emit: &mut Trace<'_>) -> Flow {
     emit(p, v)?;
     entries(v, true, &mut |k, x| {
+        let Some(next) = calls::next_depth(depth) else {
+            return Err(calls::DEPTH_ERROR.to_string().into());
+        };
         p.push(k.clone());
-        let r = descend(x, p, emit);
+        let r = descend(x, next, p, emit);
         p.pop();
         r
     })
@@ -861,7 +864,7 @@ pub(super) fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &m
             Ok(())
         }
         Expr::Call(name, args) if matches!(name.as_str(), ".." | "recurse") && args.is_empty() => {
-            descend(input, &mut p.to_vec(), emit)
+            descend(input, env.runtime.call_depth.get(), &mut p.to_vec(), emit)
         }
         Expr::Call(name, args) if name.as_str() == "select" && args.len() == 1 => {
             eval(argument(args, 0)?, input, env, &mut |x| {
@@ -905,11 +908,11 @@ pub(super) fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &m
             emit(p, input)?;
             trace(argument(args, 0)?, input, env, p, &mut |path, x| {
                 if args.len() == 1 {
-                    return trace(expr, x, env, path, emit);
+                    return calls::descend(env, &mut || trace(expr, x, env, path, emit));
                 }
                 eval(argument(args, 1)?, x, env, &mut |ok| {
                     if truthy(ok) {
-                        trace(expr, x, env, path, emit)
+                        calls::descend(env, &mut || trace(expr, x, env, path, emit))
                     } else {
                         Ok(())
                     }
@@ -923,7 +926,7 @@ pub(super) fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &m
                 }
                 if truthy(test) == (name == "while") {
                     trace(argument(args, 1)?, input, env, p, &mut |path, x| {
-                        trace(expr, x, env, path, emit)
+                        calls::descend(env, &mut || trace(expr, x, env, path, emit))
                     })?;
                 }
                 Ok(())
@@ -982,7 +985,7 @@ pub(super) fn paths(
         return emit(&result);
     }
     if name == "paths" {
-        return descend(input, &mut Vec::new(), &mut |p, x| {
+        return descend(input, env.runtime.call_depth.get(), &mut Vec::new(), &mut |p, x| {
             if p.is_empty() {
                 return Ok(());
             }
