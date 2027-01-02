@@ -2057,6 +2057,21 @@ class AgentCLI(unittest.TestCase):
         for field in ("code", "line", "byte", "column", "path"):
             self.assertNotIn(field, later)
 
+    def test_suspended_pattern_keys_share_the_recursion_limit(self):
+        message = b"recursion depth limit exceeded (256)"
+        def pattern(count):
+            return ". as [" + ",".join(f"$x{i}" for i in range(count)) + "] | $x0"
+
+        p = run(self.program, ["-c", pattern(256)], b"[1]\n")
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"1\n", b""))
+        p = run(self.program, ["-c", "try (" + pattern(257) + ") catch ."], b"[]\n")
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b'"' + message + b'"\n', b""))
+        # A flat list can consume the process stack without deep syntax.
+        code = "if . then (" + pattern(8000) + ") else ([2] | . as [$v] | $v) end"
+        p = run(self.program, ["-c", code], b"[]\nfalse\n")
+        self.assertEqual((p.returncode, p.stdout, p.stderr),
+                         (5, b"2\n", b"jq: error (at <stdin>:1): " + message + b"\n"))
+
     def test_recursive_calls_report_errors_and_reuse_tail_frames(self):
         message = b"recursion depth limit exceeded (256)"
         for query in [

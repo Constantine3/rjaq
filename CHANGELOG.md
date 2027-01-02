@@ -8,6 +8,11 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- Suspended pattern matches share the 256-frame recursion budget.
+  Overly wide destructuring now raises a catchable error instead of
+  risking a crash. Split large extractions into independent filters or
+  select the needed fields directly.
+
 - Assignment now binds more tightly than `//`, as in jq. Write
   `.x = (.a // 1)` for a field default. Without parentheses, `.x = .a // 1`
   applies the fallback to the updated object. Chained assignments and
