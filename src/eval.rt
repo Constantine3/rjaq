@@ -100,6 +100,7 @@ enum Binding<'a> {
     Root,
     Imports(&'a [(String, Value)]),
     Variable(&'a str, &'a Value),
+    Defaults(&'a [String], &'a Value),
     Functions(&'a [Definition]),
     Argument(&'a str, &'a Expr, &'a Env<'a>),
     Label(&'a str, usize),
@@ -148,6 +149,11 @@ fn next_variable<'a>(
         *scope = frame.parent;
         match &frame.binding {
             Binding::Variable(n, v) => return Some((*n, *v)),
+            Binding::Defaults(names, null) => {
+                for n in *names {
+                    if n == name { return Some((n, *null)); }
+                }
+            }
             Binding::Imports(vars) if name != "#input_filename" => {
                 *imports = Some(*vars);
                 return None;
@@ -1178,15 +1184,32 @@ type WithEnv<'a> = dyn FnMut(&Env) -> Flow + Drop + std::marker::Unconditional +
 
 #[unconfined]
 fn bind(pat: &Pattern, v: &Value, env: &Env, body: &mut WithEnv<'_>) -> Flow {
-    bind_in(pat, v, env, env, body)
+    bind_in(pat, v, Some(env), env, body)
 }
 
-// Only the pattern body sees newly bound variables. Dynamic keys at every
-// nesting level read the original environment and the current subvalue.
+// Ordinary keys see the outer environment. In a ?// branch jq has
+// already introduced all names and earlier captures are visible to keys.
 #[unconfined]
-fn bind_in(pat: &Pattern, v: &Value, outer: &Env, env: &Env, body: &mut WithEnv<'_>) -> Flow {
+fn bind_in(pat: &Pattern, v: &Value, outer: Option<&Env>, env: &Env, body: &mut WithEnv<'_>) -> Flow {
     match pat {
         Pattern::Var(name) => body(&env.push(Binding::Variable(name, v))),
+        Pattern::Discard => body(env),
+        Pattern::Choices(branches, names) => {
+            // A branch shares the input cursor, but never another branch's
+            // captures. Like try, handle filter errors (including explicit
+            // input reads) without intercepting output failures or jumps.
+            let null = Value::Null;
+            let defaults = env.push(Binding::Defaults(names, &null));
+            let Some((last, earlier)) = branches.split_last() else { return Ok(()); };
+            for branch in earlier {
+                let result = bind_in(branch, v, None, &defaults, body);
+                match result {
+                    Err(Signal::Error(_) | Signal::Diagnostic(..)) => {}
+                    _ => return result,
+                }
+            }
+            bind_in(last, v, None, &defaults, body)
+        }
         Pattern::Parts(items) => bind_parts(items, v, outer, env, body),
     }
 }
@@ -1195,16 +1218,20 @@ fn bind_in(pat: &Pattern, v: &Value, outer: &Env, env: &Env, body: &mut WithEnv<
 fn bind_parts(
     items: &[(Expr, Pattern)],
     v: &Value,
-    outer: &Env,
+    outer: Option<&Env>,
     env: &Env,
     body: &mut WithEnv<'_>,
 ) -> Flow {
     let Some(((key, pat), more)) = items.split_first() else {
         return body(env);
     };
-    eval(key, v, outer, &mut |k| {
-        paths::select(v, k, false, &mut |part| {
-            bind_in(pat, part, outer, env, &mut |ctx| bind_parts(more, v, outer, ctx, body))
+    // A flat pattern suspends one key evaluation and selection per
+    // sibling. Parser nesting alone cannot bound these live callbacks.
+    calls::descend(env, &mut || {
+        eval(key, v, outer.unwrap_or(env), &mut |k| {
+            paths::select(v, k, false, &mut |part| {
+                bind_in(pat, part, outer, env, &mut |ctx| bind_parts(more, v, outer, ctx, body))
+            })
         })
     })
 }

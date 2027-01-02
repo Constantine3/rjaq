@@ -185,6 +185,8 @@ from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
 from Rattle.rjaq.crate.needs use
     validate-check-hosts-preserved-goal,
     validate-check-returns-clause-closed-goal,
+    validate-declare-names-init-goal,
+    validate-declare-names-preserved-goal,
     validate-declare-parts-init-goal,
     validate-declare-parts-preserved-goal,
     validate-declare-returns-clause-prefix-goal,
@@ -1753,6 +1755,12 @@ symbols-snoc : (ctx : List ScopeName) (x : ScopeName) →
     symbols (ctx ++ (x ∷ [])) ≡ symbols ctx ++ (symbol x ∷ [])
 symbols-snoc [] x = refl
 symbols-snoc (a ∷ ctx) x = ap (λ tail. symbol a ∷ tail) (symbols-snoc ctx x)
+
+pub validate-declare-names-init {𝓁} : validate-declare-names-init-goal {𝓁}
+validate-declare-names-init known = take-length known.args.scope.old
+
+pub validate-declare-names-preserved {𝓁} : validate-declare-names-preserved-goal {𝓁}
+validate-declare-names-preserved known = grind (take-append_of_le, lengths)
 
 pub validate-declare-parts-init {𝓁} : validate-declare-parts-init-goal {𝓁}
 validate-declare-parts-init known = take-length known.args.scope.old

@@ -80,18 +80,48 @@ pub struct Definition {
 #[derive(Drop)]
 pub enum Pattern {
     Var(String),
+    // Keep the key and its effects, but do not shadow an earlier capture.
+    Discard,
     Parts(Vec<(Expr, Pattern)>),
+    Choices(Vec<Pattern>, Vec<String>),
 }
 
-// A pattern introduces all its variables together, after its keys have
-// been resolved in the enclosing scope.
+// Ordinary patterns introduce their variables after key resolution.
+// Alternatives share a set of names initialized before their keys run.
 impl Pattern {
+    // jq keeps the first binding made in execution order, even when
+    // a later key has effects or matches the same variable again.
+    fn prepare(&mut self, seen: &mut std::collections::BTreeMap<String, ()>)
+        ensures capture {
+            (n : _) → self.old ≡ types.parser-Pattern::Var n →
+                self.new ≡ types.parser-Pattern::Var n ⊎ self.new ≡ types.parser-Pattern.Discard
+        }
+    {
+        match self {
+            Self::Discard | Self::Choices(..) => {}
+            Self::Var(name) => {
+                if seen.insert(name.clone(), ()).is_some() {
+                    *self = Self::Discard;
+                }
+            }
+            Self::Parts(items) => {
+                for (_, nested) in items {
+                    nested.prepare(seen);
+                }
+            }
+        }
+    }
+
     pub fn variables<'a>(
         &'a self,
         add: &mut (impl FnMut(&'a str) + Drop + std::marker::Unconditional),
     ) {
         match self {
             Self::Var(name) => add(name),
+            Self::Discard => {}
+            Self::Choices(_, names) => {
+                for name in names { add(name); }
+            }
             Self::Parts(parts) => {
                 for (_, part) in parts {
                     part.variables(add);
@@ -119,6 +149,7 @@ const ALTERNATIVE: u8 = 3;
 const ASSIGNMENT: u8 = 4;
 const COMPARISON: u8 = 7;
 pub(crate) const CHAINED: &str = "chained assignments or comparisons require parentheses";
+pub(crate) const BAD_PATTERN: &str = "missing binding in destructuring pattern";
 
 #[derive(Drop)]
 enum Infix {
@@ -766,6 +797,25 @@ impl Lexer<'_> {
         Ok(Expr::Object(pairs))
     }
     fn pattern(&mut self, depth: usize) -> Parsed<Pattern> {
+        // Alternatives belong to the outer binding. A nested pattern
+        // consumes only its own keys and must not eat a sibling's ?//.
+        let mut branches = Vec::new();
+        let mut names = Vec::new();
+        loop {
+            let mut pat = self.pattern_part(depth)?;
+            if matches!(pat, Pattern::Parts(_)) {
+                pat.prepare(&mut std::collections::BTreeMap::new());
+            }
+            self.space();
+            let more = self.rest().starts_with("?//");
+            if !more && branches.is_empty() { return Ok(pat); }
+            pat.variables(&mut |name| names.push(name.to_string()));
+            branches.push(pat);
+            if !more { return Ok(Pattern::Choices(branches, names)); }
+            self.advance(3);
+        }
+    }
+    fn pattern_part(&mut self, depth: usize) -> Parsed<Pattern> {
         guard(depth)?;
         self.space();
         if self.peek() == Some(b'$') {
@@ -779,20 +829,31 @@ impl Lexer<'_> {
         let mut entries = Vec::new();
         self.space();
         loop {
+            if self.peek() == Some(end) {
+                return Err(self.error(BAD_PATTERN));
+            }
             if array {
                 entries.push((
                     Expr::Literal(Value::Int(
                         i64::try_from(entries.len()).map_err(|_| self.error("pattern too long"))?,
                     )),
-                    self.pattern(deeper(depth))?,
+                    self.pattern_part(deeper(depth))?,
                 ));
             } else if self.peek() == Some(b'$') {
                 let name = self.var()?;
-                entries.push((string(&name), Pattern::Var(name)));
+                // $key:pattern captures the complete field first. The
+                // shorthand key is a literal, never a computed expression.
+                self.space();
+                if self.take(b':') {
+                    entries.push((string(&name), Pattern::Var(name.clone())));
+                    entries.push((string(&name), self.pattern_part(deeper(depth))?));
+                } else {
+                    entries.push((string(&name), Pattern::Var(name)));
+                }
             } else {
                 let key = self.key(deeper(depth))?;
                 self.expect(b':')?;
-                entries.push((key, self.pattern(deeper(depth))?));
+                entries.push((key, self.pattern_part(deeper(depth))?));
             }
             self.space();
             if !self.take(b',') {
@@ -800,10 +861,10 @@ impl Lexer<'_> {
                 break;
             }
             self.space();
-            if !array && self.take(end) {
-                break;
-            }
         }
+        // Array positions are assigned left to right, then matched from
+        // the last element back to the first. Object keys keep source order.
+        if array { entries.reverse(); }
         Ok(Pattern::Parts(entries))
     }
     fn interpolated(&mut self, fmt: Option<&str>, depth: usize) -> Parsed<Expr> {

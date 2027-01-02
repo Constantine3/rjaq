@@ -8,6 +8,23 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- Use jq's destructuring alternatives to read mixed log formats, for
+  example `. as {data:[$x]} ?// {data:$x} | $x`. A failed match or
+  catchable error in its body retries the next pattern. Unbound names
+  start at `null` on every attempt. Empty and false results do not retry.
+  As with `try`, leave errors uncaught to cancel an in-place edit.
+
+- Destructuring accepts `{$row:[$x,$y]}` to bind a field and its parts.
+  Array patterns evaluate right to left, objects in field order. As in jq,
+  the first binding made for each name wins. Give each value its own name
+  if you need both. Remove trailing commas from object patterns, for
+  example change `. as {$x,} | $x` to `. as {$x} | $x`.
+
+- Suspended pattern matches share the 256-frame recursion budget.
+  Overly wide destructuring now raises a catchable error instead of
+  risking a crash. Split large extractions into independent filters or
+  select the needed fields directly.
+
 - Assignment now binds more tightly than `//`, as in jq. Write
   `.x = (.a // 1)` for a field default. Without parentheses, `.x = .a // 1`
   applies the fallback to the updated object. Chained assignments and
