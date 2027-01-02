@@ -381,3 +381,114 @@ for cpu in 0 29; do
     --after ./final 3c9af4d8ee30bb79ee42203c6f1609fb80de3260 > "output-cpu$cpu.jsonl"
 done
 ```
+
+## Ordered queries on four local files
+
+On 2027-01-02 we compared three verified development builds using the
+same 300 MB export as the twenty-query study above.
+The harness splits it at line boundaries into four consecutive 75 MB
+files. The only input is the four operands, in order. The first row of
+each log gives the revisions, executable digests, CPU set, host kernel
+and jq identity. The next row gives the file names, lengths and digests.
+Query rows give exact commands, the unsplit input digest and the byte,
+line and SHA-256 counts of the pinned jq result. The logs retain all
+statuses, timings, output identities and peak RSS values.
+
+All runs shared a four-CPU affinity set (0–3). Each command ran once to
+warm up and five times for measurement, reversing the sequence on alternate
+rounds. The medians include startup, parsing and output to a pipe. First
+is time to a complete line. Every command matched official jq on bytes
+in order, with status zero and no stderr. The `service-counts` control
+uses `-n` with `reduce inputs`, so the command retains one shared input
+stream at every setting.
+
+**First queue**
+
+The [original pair](../benchmarks/offline-logs/file-queues.jsonl) lists
+the default on `3c9af4d`, then the default, two jobs and four jobs on
+`26d8e03`, in that order in each cell.
+
+| Query | Wall ms | First ms | Peak KiB |
+|---|---:|---:|---:|
+| nested-tokens | 703.30 / 502.03 / 623.75 / 683.23 | 1.71 / 1.71 / 1.69 / 3.07 | 2892 / 2916 / 2912 / 2916 |
+| failed-requests | 445.70 / 526.96 / 456.51 / 491.60 | 1.59 / 1.68 / 1.66 / 4.01 | 2892 / 2916 / 3172 / 2912 |
+| tool-failures | 529.29 / 438.76 / 485.57 / 501.34 | 1.67 / 1.67 / 1.74 / 3.94 | 2892 / 2916 / 3172 / 2912 |
+| failure-lines | 721.28 / 769.52 / 718.58 / 756.07 | 1.79 / 1.76 / 1.85 / 3.86 | 5248 / 5540 / 7904 / 8388 |
+| slow-calls | 640.55 / 658.98 / 698.72 / 707.25 | 1.78 / 1.83 / 1.84 / 4.08 | 5248 / 5540 / 7904 / 8152 |
+| service-counts | 741.67 / 754.12 / 751.12 / 751.53 | 741.31 / 753.77 / 750.73 / 751.14 | 5256 / 5544 / 5548 / 5548 |
+
+Four jobs were slower than the same build's default on nested tokens,
+tool failures and slow calls. An input refill can publish just a few
+bytes. Treating each write as a piece could hit the 64-piece limit well
+before 256 KiB. The caller could spend most of the run reading only its
+own file while the other readers waited for queue space.
+
+**Combining adjacent writes**
+
+The [next pair](../benchmarks/offline-logs/file-packing.jsonl) compares
+`26d8e03` with `e330ece`. Each cell has three before/after pairs, first
+the defaults, then two jobs, then four. Adjacent fragments on the same
+channel can now share a piece. A diagnostic still separates output fragments.
+
+| Query | Wall ms | First ms | Peak KiB |
+|---|---:|---:|---:|
+| nested-tokens | 502.30 / 501.05 / 625.08 / 388.16 / 659.28 / 251.70 | 1.72 / 1.68 / 1.75 / 1.77 / 3.75 / 4.33 | 2916 / 2916 / 2912 / 3684 / 2920 / 4448 |
+| failed-requests | 486.54 / 530.47 / 475.67 / 267.79 / 491.07 / 161.81 | 1.70 / 1.70 / 1.79 / 1.74 / 3.87 / 4.32 | 2916 / 2916 / 2916 / 3428 / 2912 / 3680 |
+| tool-failures | 441.15 / 554.63 / 491.18 / 278.11 / 517.83 / 182.66 | 1.65 / 1.62 / 1.72 / 1.73 / 3.73 / 4.03 | 2916 / 2916 / 3172 / 4196 / 2916 / 4452 |
+| failure-lines | 773.83 / 655.16 / 722.70 / 403.40 / 761.69 / 280.63 | 1.85 / 1.84 / 1.95 / 1.89 / 3.89 / 3.71 | 5540 / 5540 / 7904 / 8168 / 8200 / 9696 |
+| slow-calls | 660.83 / 770.06 / 711.76 / 389.50 / 726.90 / 280.05 | 1.88 / 1.95 / 1.95 / 1.94 / 4.18 / 4.22 | 5540 / 5540 / 7904 / 7904 / 8200 / 8664 |
+| service-counts | 745.57 / 745.30 / 744.73 / 742.00 / 761.77 / 760.61 | 745.10 / 744.92 / 744.32 / 740.32 / 761.38 / 760.18 | 5544 / 5548 / 5548 / 5548 / 5548 / 5548 |
+
+All five independent queries improved at both parallel settings. The
+nested field at four jobs dropped from 659.28 to 251.70 ms. Its first
+line rose from 3.75 to 4.33 ms and peak RSS rose by 1,528 KiB. Peak
+RSS increased in all five four-job cases. The largest was 9,696 KiB for
+failure locations. The control stayed serial. Its two-job and four-job
+options convey no parallel speedup. Default timings on the unchanged
+serial path varied by over 100 ms on some cases.
+
+**Final comparison**
+
+The [end-to-end pair](../benchmarks/offline-logs/file-jobs.jsonl) gives
+the default on `3c9af4d`, then the default, two jobs and four jobs on
+`e330ece` in each cell.
+
+| Query | Wall ms | First ms | Peak KiB |
+|---|---:|---:|---:|
+| nested-tokens | 701.52 / 500.71 / 396.29 / 255.01 | 1.67 / 1.71 / 1.65 / 3.74 | 2892 / 2916 / 3680 / 4452 |
+| failed-requests | 388.67 / 487.21 / 267.59 / 162.21 | 1.65 / 1.70 / 1.66 / 4.11 | 2892 / 2916 / 3428 / 3940 |
+| tool-failures | 563.30 / 556.10 / 277.76 / 182.33 | 1.70 / 1.66 / 1.69 / 3.90 | 2892 / 2916 / 4196 / 4452 |
+| failure-lines | 766.88 / 656.55 / 404.62 / 281.97 | 1.76 / 1.86 / 1.78 / 4.16 | 5248 / 5540 / 8168 / 9504 |
+| slow-calls | 657.82 / 754.31 / 387.05 / 280.00 | 1.86 / 1.86 / 1.91 / 4.04 | 5248 / 5540 / 7908 / 8672 |
+| service-counts | 734.59 / 741.21 / 742.52 / 741.99 | 734.26 / 740.76 / 742.13 / 741.67 | 5256 / 5548 / 5544 / 5544 |
+
+The five independent filters took less total time at two and four jobs.
+For example the new default selected failed requests in 487.21 ms, compared
+with 162.21 ms at four jobs. Four jobs delayed the first independent result
+and increased peak RSS in each of these cases. The service-count control
+took slightly longer than the earlier build at all settings. Default time
+regressed by 98.54 ms on failed requests and 96.49 ms on slow calls.
+The default's maximum median RSS increased by 292 KiB. The default still
+reads one file at a time. These timing changes include scheduler and build
+variation and cannot be attributed to concurrency alone. A growing file,
+a pipe or a memory-constrained machine should keep the single-job default.
+
+Build each revision with `bazel build //:rjaq`, check the verdict and save
+the three executables. Set `JQ` to the pinned oracle. Use the last harness
+for all pairs. The original harness only needed parallel flags
+on the candidate. The updated harness adds them for a capable baseline too.
+
+```sh
+base=3c9af4d8ee30bb79ee42203c6f1609fb80de3260
+first=26d8e03ab850af65e010afe5b38348c39b567911
+final=e330ece13beb6fd8f8d47dc39cce4e4d3a954565
+compare_files() {
+  python3 scripts/measure_logs.py logs --file-jobs --jq "$JQ" \
+    --case nested-tokens --case failed-requests --case tool-failures \
+    --case failure-lines --case slow-calls --case service-counts \
+    --before "$1" "$2" --after "$3" "$4"
+}
+compare_files ./base "$base" ./first "$first" > file-queues.jsonl
+compare_files ./first "$first" ./final "$final" > file-packing.jsonl
+compare_files ./base "$base" ./final "$final" > file-jobs.jsonl
+```

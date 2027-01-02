@@ -47,6 +47,28 @@ def logs(work):
         yield name, source, [flags, query]
 
 
+def split_export(source, rows):
+    """Split four-row blocks on LF boundaries, preserving bytes and operand order."""
+    if rows < 16 or rows % 16:
+        raise ValueError("need four equal files of four-row blocks")
+    parts = {}
+    digest = hashlib.sha256()
+    with source.open("rb") as stream:
+        for index in range(4):
+            part = source.with_name(f"part-{index}.jsonl")
+            with part.open("wb") as output:
+                for _ in range(rows // 4):
+                    row = stream.readline()
+                    if not row.endswith(b"\n"):
+                        raise ValueError("incomplete input")
+                    digest.update(row)
+                    output.write(row)
+            parts[part.name] = dict(sha256=file_sha(part), bytes=part.stat().st_size)
+        if stream.read(1) or digest.hexdigest() != file_sha(source):
+            raise ValueError("split export differs from source")
+    return parts
+
+
 def output(work):
     from measure_fields import FIELD, inputs
 
@@ -135,6 +157,8 @@ def main():
     for name in ["before", "after"]:
         parser.add_argument(f"--{name}", metavar=("BINARY", "REVISION"), nargs=2, required=True)
     parser.add_argument("--case", action="append", help="select one or more workload cases by name")
+    parser.add_argument("--file-jobs", action="store_true",
+                        help="split logs four ways and compare both defaults, then --jobs 2 and 4")
     parser.add_argument("--trials", type=int, choices=[1, 3, 5, 7, 9], default=5)
     args = parser.parse_args()
     jq = oracle(args.jq)
@@ -144,14 +168,37 @@ def main():
             parser.error("expected a full commit ID")
         path = Path(binary).resolve(strict=True)
         sides[name] = path, dict(revision=rev, sha256=file_sha(path))
-    cpu = min(os.sched_getaffinity(0))
-    os.sched_setaffinity(0, {cpu})
-    record(kind="paired", workload=args.workload, utc=datetime.now(UTC).isoformat(), cpu=cpu,
+    cpus = sorted(os.sched_getaffinity(0))[:4 if args.file_jobs else 1]
+    if args.file_jobs and (args.workload != "logs" or len(cpus) != 4):
+        parser.error("--file-jobs requires the logs workload and four available CPUs")
+    os.sched_setaffinity(0, cpus)
+    extra = {}
+    if args.file_jobs:
+        extra = dict(cpus=cpus, options={"two": ["--jobs", "2"], "four": ["--jobs", "4"]})
+        previous = subprocess.run([sides["before"][0], "--capabilities"], check=True,
+                                  capture_output=True, timeout=10)
+        if "--jobs" in json.loads(previous.stdout)["options"]:
+            sides["old_two"] = sides["before"]
+            extra["options"]["old_two"] = ["--jobs", "2"]
+        sides["two"] = sides["after"]
+        if "old_two" in sides:
+            sides["old_four"] = sides["before"]
+            extra["options"]["old_four"] = ["--jobs", "4"]
+        sides["four"] = sides["after"]
+    else:
+        extra["cpu"] = cpus[0]
+    record(kind="paired", workload=args.workload, utc=datetime.now(UTC).isoformat(), **extra,
            platform=platform.platform(), trials=args.trials, jq=file_sha(jq),
            builds={k: v for k, (_, v) in sides.items()})
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         cases = list(WORKLOADS[args.workload](work))
+        parts = {}
+        if args.file_jobs:
+            from log_queries import ROWS
+
+            parts = split_export(cases[0][1], ROWS)
+            record(kind="files", files=parts)
         selected = set(args.case or [])
         missing = selected.difference(name for name, _, _ in cases)
         if missing:
@@ -159,13 +206,19 @@ def main():
         for name, source, argv in cases:
             if selected and name not in selected:
                 continue
-            control = measure(jq, argv, source, work)
+            argv = [*argv, *parts]
+            stdin = source
+            if parts:
+                stdin = work / "empty"
+                stdin.touch()
+            control = measure(jq, argv, stdin, work)
             record(kind="query", name=name, argv=argv, source=file_sha(source),
                    bytes=source.stat().st_size, expected=control["output"])
             for trial in range(args.trials + 1):
                 for side in (reversed(sides) if trial % 2 == 0 else sides):
                     path, stamp = sides[side]
-                    result = measure(path, argv, source, work)
+                    flags = extra.get("options", {}).get(side, [])
+                    result = measure(path, [*flags, *argv], stdin, work)
                     if result["output"] != control["output"] or stamp["sha256"] != file_sha(path):
                         raise ValueError(f"{name} {side}: unexpected output or executable changed")
                     record(kind="sample", name=name, side=side, trial=trial, **result)

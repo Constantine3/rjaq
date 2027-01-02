@@ -26,6 +26,156 @@ def run(program, args, data=b"", *, cwd=None):
 
 
 class AgentCLI(unittest.TestCase):
+    def test_file_jobs_scope(self):
+        for n in ["-2", "0", "33", "1.2", "threads", "1" * 80]:
+            p = run(self.program, ["--jobs", n, "."])
+            self.assertEqual((p.returncode, p.stdout), (2, b""))
+            self.assertIn(b"--jobs", p.stderr)
+        for n, flags, query, files, width in [
+            (32, [], ".x", ["a", "b", "c"], 3),
+            (2, [], "select(.x>3)|[input_filename,input_line_number,.x]", ["a", "b"], 2),
+            (2, [], ".", ["a"], 1),
+            (2, [], ".", ["a", "-"], 1),
+            (2, [], ".", ["a", "b.csv"], 1),
+            (2, ["--from", "json"], ".", ["a", "b.csv"], 2),
+            *[(2, flags, q, ["a", "b"], 1) for flags, q in [
+                (["-n"], "inputs"), (["-s"], "length"), (["--seq"], "."), (["--stream"], "."),
+                (["--shape"], None), (["--skip-invalid"], "."), (["--unbuffered"], "."),
+                (["--max-output-bytes", "9"], "."),
+                ([], "debug"), ([], "inputs"), ([], "select(.x|halt)"), ([], "env"),
+                ([], '$ENV'), ([], "def f: .; f"), ([], "now"), ([], '.["x", input]'),
+            ]],
+        ]:
+            args = ["--explain", "--jobs", str(n), *flags, *([query] if query else []), *files]
+            with self.subTest(args=args):
+                p = run(self.program, args)
+                self.assertEqual((p.returncode, p.stderr), (0, b""))
+                self.assertEqual([json.loads(row)["file_jobs"] for row in p.stdout.splitlines()],
+                                 [width] * len(files))
+
+    def test_file_jobs_match_sequential_output_and_diagnostics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            records = {
+                "a": '{"x":1,"s":"雪❄"}\n{"x":2,"s":"xyz"}\n',
+                "b": '{"x":3,"s":"xy"}\n',
+                "bad": '{"x":4}\n[]\n{"x":5}\n',
+                "stop": '{"x":0}\n{\n{"x":6}\n',
+                "none": '{"x":false}\n',
+                "zero": "",
+                "raw": '{"x":"\\u0000"}\n',
+            }
+            for path, data in records.items():
+                Path(tmp, path).write_text(data)
+            def check(program, args):
+                p = run(program, args, cwd=tmp)
+                return p.returncode, p.stdout, p.stderr
+
+            paths = ["a", "b", "a", "none", "b"]
+            for flags, query, files, shared in [
+                (["-ec"], ".x,.s", paths, True),
+                (["-ec"], "select(.x == 1)", paths, True),
+                (["-ec"], "select(.x == false)|.x", paths, True),
+                (["-ec"], "empty", paths, True),
+                (["-ce"], "[input_filename,input_line_number,.x]", paths, True),
+                (["-acS"], "{s,x}", paths, True),
+                (["-r"], "[.s,.x]|@tsv", paths, True),
+                (["-rj"], ".s // empty", paths, True),
+                (["-r", "--truncate-strings", "2"], ".s", paths, False),
+                (["-C", "--tab"], ".", paths, False),
+                (["--indent", "3"], ".", paths, False),
+                (["--raw-output0"], ".x", ["a", "raw", "b"], False),
+                (["-ec"], ".x", ["a", "bad", "b", "bad", "a"], False),
+                (["-ec"], ".x", ["bad", "b", "stop", "a"], False),
+                (["-ec"], ".x", ["stop", "b", "bad", "a"], False),
+                (["-ec"], ".x", ["a", "b", "bad", "stop", "a"], False),
+                (["--json-errors", "-c"], ".x", ["a", "bad", "stop", "b"], False),
+                (["--json-errors", "-c"], "1/(.x-2)", paths, False),
+                (["-c"], "error(.x),.x", paths, False),
+                (["-ec"], "if .x == 1 then .x else empty end", ["a", "zero", "b"], True),
+                (["-ce"], ".x", ["a", "missing", "b"], False),
+                (["-sc"], "map(.x)", paths, True),
+                (["-nc"], "[inputs|.x]", paths, True),
+                (["--max-output-bytes", "6", "-c"], ".x", paths, False),
+            ]:
+                args = [*flags, query, *files]
+                with self.subTest(args=args):
+                    want = check(self.program, args)
+                    if shared and self.jq:
+                        self.assertEqual(want, check(self.jq, args))
+                    for n in ["1", "2", "3", "8"]:
+                        self.assertEqual(check(self.program, ["--jobs", n, *args]), want)
+            args = ["-ec", ".x", "a", "bad", "bad", "stop", "a"]
+            def mixed(flags):
+                p = subprocess.run([str(Path(self.program).resolve()), *flags, *args], cwd=tmp,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10)
+                return p.returncode, p.stdout
+            self.assertEqual(mixed(["--jobs", "4"]), mixed([]))
+
+    def test_file_jobs_blocked_writer_and_early_exit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # Each file alone fills both a pipe and a worker queue. No sleep
+            # or race on completion is needed to observe the blocked producer.
+            paths = [str(Path(tmp, str(i))) for i in range(3)]
+            for i, path in enumerate(paths):
+                Path(path).write_bytes((b'"' + str(i).encode() * 5000 + b'"\n') * 512)
+            args = ["--jobs", "3", "-r", ".", *paths]
+            p = subprocess.Popen([self.program, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                self.assertTrue(select.select([p.stdout], [], [], 5)[0])
+                self.assertEqual(p.stdout.readline(), b"0" * 5000 + b"\n")
+                tasks = Path(f"/proc/{p.pid}/task")
+                if tasks.is_dir():
+                    self.assertGreaterEqual(len(list(tasks.iterdir())), 3)
+                p.stdout.close()
+                self.assertEqual(p.wait(timeout=10), 141)
+                self.assertEqual(p.stderr.read(), b"")
+            finally:
+                if p.poll() is None:
+                    p.kill()
+                p.communicate(timeout=5)
+            p = run(self.program, args)
+            self.assertEqual((p.returncode, p.stderr), (0, b""))
+            self.assertEqual(p.stdout, b"".join((str(i).encode() * 5000 + b"\n") * 512 for i in range(3)))
+            Path(paths[1]).write_bytes(b"42\n{\n")
+            p = run(self.program, args)
+            self.assertEqual(p.returncode, 5)
+            self.assertEqual(p.stdout, (b"0" * 5000 + b"\n") * 512 + b"42\n")
+            serial = run(self.program, args[2:])
+            self.assertEqual((p.returncode, p.stderr), (serial.returncode, serial.stderr))
+
+    def test_file_jobs_preserve_transactions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b, dest = (Path(tmp, name) for name in ["first", "later", "out"])
+            a.write_bytes(b"1\n")
+            b.write_bytes(b"1\n0\n")
+            dest.write_bytes(b"untouched")
+            for flags in [["-o", dest], ["-i"]]:
+                p = run(self.program, ["--jobs", "2", *flags, "2/.", a, b])
+                self.assertEqual((p.returncode, p.stdout), (5, b""))
+                self.assertEqual(dest.read_bytes(), b"untouched")
+                self.assertEqual(b.read_bytes(), b"1\n0\n")
+                self.assertEqual(a.read_bytes(), b"2\n" if flags == ["-i"] else b"1\n")
+
+    def test_file_export_operands(self):
+        with mock.patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / "scripts"), *sys.path]):
+            from log_queries import write_export
+            from measure_logs import split_export
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "test.jsonl")
+            write_export(path, 400)
+            parts = split_export(path, 400)
+            self.assertEqual([p["bytes"] for p in parts.values()], [100_000] * 4)
+            self.assertEqual(b"".join(Path(tmp, name).read_bytes() for name in parts), path.read_bytes())
+            args = ["-c", "select(.status >= 500) | .request_id"]
+            before = run(self.program, args, path.read_bytes())
+            for n in [1, 2, 4]:
+                after = run(self.program, ["--jobs", str(n), *args, *parts], cwd=tmp)
+                self.assertEqual((after.returncode, after.stdout, after.stderr), (0, before.stdout, b""))
+            for n in [4, 16, 416]:
+                with self.assertRaises(ValueError):
+                    split_export(path, n)
+
     def test_log_export_queries(self):
         with mock.patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / "scripts"), *sys.path]):
             from log_queries import HIGH, QUERIES, check_budget, write_export
@@ -1339,7 +1489,7 @@ class AgentCLI(unittest.TestCase):
             "--from-file": ["query.jq"], "--indent": ["2"], "--library-path": ["."],
             "--max-group-bytes": ["4096"], "--max-groups": ["2"], "--output": ["out.json"],
             "--rawfile": ["x", "raw"], "--slurpfile": ["x", "rows"], "--spill-dir": ["."],
-            "--truncate-strings": ["4"], "--max-output-bytes": ["12"], "--max-row-bytes": ["5"], "--to": ["json"],
+            "--jobs": ["2"], "--truncate-strings": ["4"], "--max-output-bytes": ["12"], "--max-row-bytes": ["5"], "--to": ["json"],
         }
         version = run(self.program, ["--version"]).stdout
         for short, long in flags:

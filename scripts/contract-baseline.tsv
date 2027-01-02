@@ -168,6 +168,13 @@ src/eval/update.rt	edit_slot	1	1	0	4be7a0c6f1dc0674bc8d806e9d2e71dc7a91b6df93a7f
 src/eval/update.rt	first_result	0	1	0	ec97435ca4d1519203447513e6a5ae76553538cc2bf4c5b2f7ca66a840c7bfe0
 src/eval/update.rt	replacement	0	2	1	05f73e94b795453041671a1e84178d685e593c652bbafa3370f1577d4411e1bd
 src/eval/update.rt	target_exit	0	1	0	f85e324d81b88a59032a751fd8b0f8d8bea06ec0059a95fb514c9777df5c6f4d
+src/file_jobs.rt	combine	0	1	1	c0c0eda6beaae44c500504302dd9b4bf90d6d8b497802ec9bbfbcb8e4fffdee7
+src/file_jobs.rt	next	0	1	0	c9840d8fdd6b3419c5c1db354191e4a51d83e8021913d6d2915adf78070e879d
+src/file_jobs.rt	width	0	2	0	ba30d8f8f0f9314b05db272db2b5992cc03a4c7f05456a1a34f7a160d98ec439
+src/file_jobs/window.rt	allowance	0	2	1	eacdc65af808ede1175cbb7c5169fe1d16f14612cf9f4ee46b072b4c4b8004ba
+src/file_jobs/window.rt	coalesce	0	3	0	c467cd2ca8f6c8ece96f24ee3f6eec2a4328cf1a9a73fb8a93e5a1b100124d8e
+src/file_jobs/window.rt	detach	0	1	0	4fcd7607b404d0652f7d858b857d7101d4d790074ceb3f18d3f71425fd6262de
+src/file_jobs/window.rt	enqueue	0	1	0	4f6fadd67b02731b71bbd09cb252a27520f412f70b91bf8e404ca9de7b3c6971
 src/index.rt	clamp	0	5	1	6cc0d84f44f75f85dc37a0f415c1c4c8b99d49e744b663c28c2275a0d1659aeb
 src/index.rt	impl Endpoint::byte	0	1	1	0802afa6bd870c74f08a90e45f440ac1cc5cedc9f84ab2659f5eb81d5d4b418f
 src/index.rt	impl Slice::range	0	5	1	f7b7fa41f2e7ab89e949cc656b14eec230307b17ca549314e9f1d92d96ddbf43

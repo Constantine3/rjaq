@@ -275,6 +275,40 @@ from both `$ENV` and `env`. If `RQCHECK` has an invalid value,
 rjaq preserves a literal U+FFFD in a valid name. It does not substitute
 that character for malformed bytes or change the process environment.
 
+## Parallel files
+
+The development build accepts `--jobs N` from 1 to 32. Without it rjaq runs
+one file at a time. Use it on local JSON or JSONL exports that remain fixed
+for the duration of the command. For example, to find failed requests in
+two rotated server logs and retrieve their locations, run
+
+```sh
+rjaq --jobs 2 -c 'select(.status >= 500) | [input_filename,input_line_number,.request_id]' a.jsonl b.jsonl
+```
+
+The caller reads the first file of each batch. Up to N−1 other readers can
+work ahead. The caller drains stdout and diagnostics in argument order.
+Recoverable evaluation failures still exit 5 after later files. A fatal
+input error preserves the accepted prefix and suppresses later files.
+Independent readers can read ahead even when a later result is suppressed.
+
+Each waiting file has a queue limited to 256 KiB of payload and 64 pieces.
+The caller can hold one extra batch while writing. This excludes readers,
+current values, formatted records, thread stacks and allocation overhead.
+Start with two jobs and measure peak RSS. Use one job for very large records
+or when memory is tight. A single file always uses one reader.
+
+Only inline, independent filters qualify, such as field selection,
+comparisons, objects, arrays, selected pure builtins and location queries.
+Shared cursors (`-s`, `-n`, stdin, `input`, `inputs`), module files, variables,
+side effects, non-JSON input, grouping budgets, shape and bad-line scans,
+`--stream`, `--seq`, `--unbuffered`, `--max-output-bytes` and file writes
+stay serial. With `--jobs`, `--explain` gives the planned upper bound in
+`file_jobs` without opening the files. At runtime missing, nonregular and
+empty inputs select serial execution. If a worker cannot start, the
+caller reads that file on its turn. To migrate from experimental `--threads`,
+drop the old flag. Add `--jobs` only for independent files.
+
 ## Output buffering and diagnostics
 
 ```sh
@@ -287,7 +321,8 @@ printf '%s\n' '{"a":[1,]}' | rjaq --json-errors --stream -c .
 ```
 
 With `--unbuffered`, even a single input that yields multiple outputs flushes
-each result separately. The default can batch until the record ends. Slurping
+each result separately. The development build flushes the first result,
+then batches up to 8 KiB until a refill, diagnostic or exit. Slurping
 still waits for input to finish and staged groups remain private until all
 groups succeed. File replacement still waits for success.
 

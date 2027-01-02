@@ -12,6 +12,7 @@ mod cli_tests;
 mod cursor;
 mod diagnostics;
 mod eval;
+mod file_jobs;
 mod index;
 mod json;
 #[cfg(test)]
@@ -58,6 +59,7 @@ struct FileResults<'a> {
     first: bool,
     unbuffered: bool,
     pending: Option<output::Batch>,
+    channel: Option<file_jobs::Sender>,
     location: Option<Location>,
     // Native differential checks capture the stream. The CLI never accumulates it.
     diagnostics: Option<String>,
@@ -69,7 +71,7 @@ struct FileResults<'a> {
 impl<'a> FileResults<'a> {
     fn new(toml_path: Option<&'a str>) -> Self {
         Self { last: 4, toml_path, count: 0, failed: false, first: true, unbuffered: false,
-               pending: None, location: None, diagnostics: None }
+               pending: None, location: None, diagnostics: None, channel: None }
     }
 
     #[unconfined]
@@ -94,6 +96,15 @@ impl<'a> FileResults<'a> {
         self.first = false;
         if buffer.capacity() > 262144 { *buffer = Vec::new(); }
         Ok(())
+    }
+
+    #[unconfined]
+    fn notice(&self, text: &str) -> Result<(), Failure> {
+        if let Some(channel) = &self.channel {
+            writeln!(channel.clone(), "{}", text).map_err(output_error)
+        } else {
+            writeln!(io::stderr().lock(), "{}", text).map_err(output_error)
+        }
     }
 
     // Only a filter failure can be recovered. Read, write, resource and
@@ -131,7 +142,7 @@ impl<'a> FileResults<'a> {
             log.push_str(&diagnostic);
             log.push('\n');
         } else {
-            writeln!(io::stderr().lock(), "{}", diagnostic).map_err(output_error)?;
+            self.notice(&diagnostic)?;
         }
         self.failed = true;
         Ok(())
@@ -178,9 +189,9 @@ impl<'a> FileResults<'a> {
             if let Some(n) = line {
                 let file = location.active.as_ref().map(|x| x.borrow().name.clone());
                 let path = match &file { Some(Value::Str(s)) => s, _ => &location.path };
-                eprintln!("jq: error (at {}:{}): {}", path, n, message);
+                let _ = self.notice(&format!("jq: error (at {}:{}): {}", path, n, message));
             } else {
-                eprintln!("jq: parse error: {}", message);
+                let _ = self.notice(&format!("jq: parse error: {}", message));
             }
             return (5, String::new());
         }
@@ -280,7 +291,7 @@ struct InputFile<'a> {
 impl InputFile<'_> {
     // Only expose the selected reader and public options. In particular,
     // never serialize the compiled plan, bindings or spill directory.
-    fn describe(&self) -> String {
+    fn describe(&self, jobs: usize) -> String {
         let opts = self.opts;
         let streaming = match &self.plan {
             planner::Plan::Regular { .. } => !opts.null_input && !opts.slurp &&
@@ -298,6 +309,7 @@ impl InputFile<'_> {
             ("max_group_bytes".to_string(), opts.max_group_bytes.map_or(Value::Null, builtins::size)),
             ("spill_allowed".to_string(), Value::Bool(opts.max_group_bytes.is_some() && !opts.no_spill)),
         ];
+        if opts.jobs.is_some() { fields.push(("file_jobs".to_string(), builtins::size(jobs))); }
         if opts.no_env { fields.push(("no_env".to_string(), Value::Bool(true))); }
         if opts.skip_invalid {
             fields.push(("skip_invalid".to_string(), Value::Bool(true)));
@@ -414,14 +426,15 @@ impl Program {
     #[unconfined]
     fn preflight(&self, opts: &Options, report: &mut Diagnostic) -> Result<i32, Failure> {
         let mut lines = String::new();
+        let jobs = file_jobs::width(opts, &self.expr);
         if opts.files.is_empty() {
             let file = self.checked_plan("<stdin>", opts, report)?;
-            if opts.explain { lines.push_str(&file.describe()); lines.push('\n'); }
+            if opts.explain { lines.push_str(&file.describe(jobs)); lines.push('\n'); }
         }
         for path in &opts.files {
             let file = self.checked_plan(path, opts, report)
                 .map_err(|e| file_error(path, opts, report, e))?;
-            if opts.explain { lines.push_str(&file.describe()); lines.push('\n'); }
+            if opts.explain { lines.push_str(&file.describe(jobs)); lines.push('\n'); }
         }
         // A rejected later filename must not leave a partial list on stdout.
         if opts.explain {
@@ -1172,7 +1185,7 @@ fn cli(opts: &Options, report: &mut Diagnostic) -> Result<i32, Failure> {
     if opts.max_row_bytes.is_some() {
         program.preflight(opts, report)?;
     }
-    let status = serial_files(&program, opts, report).map_err(|e| {
+    let status = file_jobs::execute(&program, opts, report).map_err(|e| {
         if program.printer.rejected() {
             report.category = "evaluation";
             report.code = Some("output_limit_exceeded");
@@ -1230,19 +1243,24 @@ fn main() {
 }
 
 #[unconfined]
+fn failure_text(opts: &Options, report: &Diagnostic, code: i32, reason: &str) -> Option<String> {
+    if !diagnostics::should_append(code, reason.is_empty()) { return None; }
+    if opts.json_errors { return Some(report.render(code, reason)); }
+    let mut text = format!("Error: {}", reason);
+    if io::stderr().is_terminal() && let Some(hint) = diagnostics::hint(report.category, reason) {
+        text.push_str("\nHint: ");
+        text.push_str(&hint);
+    }
+    Some(text)
+}
+
+#[unconfined]
 fn finish(opts: &Options, report: &Diagnostic, result: Result<i32, Failure>) {
     match result {
         Ok(code) => std::process::exit(code),
         Err((code, reason)) => {
-            if diagnostics::should_append(code, reason.is_empty()) {
-                if opts.json_errors {
-                    eprintln!("{}", report.render(code, &reason));
-                } else {
-                    eprintln!("Error: {}", reason);
-                    if io::stderr().is_terminal() && let Some(hint) = diagnostics::hint(report.category, &reason) {
-                        eprintln!("Hint: {}", hint);
-                    }
-                }
+            if let Some(message) = failure_text(opts, report, code, &reason) {
+                eprintln!("{}", message);
             }
             std::process::exit(code);
         }

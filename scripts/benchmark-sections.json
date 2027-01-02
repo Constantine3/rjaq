@@ -155,7 +155,8 @@
       "comparing-long-log-memory-and-spill",
       "streaming-twenty-queries-on-a-300-mb-export",
       "batching-output-between-input-refills",
-      "bypassing-the-queue-for-unbuffered-stdout"
+      "bypassing-the-queue-for-unbuffered-stdout",
+      "ordered-queries-on-four-local-files"
     ],
     "docs/benchmark-history/yaml-stream.md": [
       "reading-yaml-before-eof"
@@ -653,12 +654,19 @@
       "docs/benchmarks/offline-logs/unbuffered.jsonl",
       "docs/benchmarks/offline-logs/output-cpu0.jsonl",
       "docs/benchmarks/offline-logs/output-final.jsonl"
+    ],
+    "ordered-queries-on-four-local-files": [
+      2,
+      "docs/benchmarks/offline-logs/file-queues.jsonl",
+      "docs/benchmarks/offline-logs/file-packing.jsonl",
+      "docs/benchmarks/offline-logs/file-jobs.jsonl"
     ]
   },
   "incoming": {
     ".github/PULL_REQUEST_TEMPLATE.md": ["#choosing-comparison-tools", "#"],
     "AGENTS.md": ["#choosing-comparison-tools", "#stable-releases", "#"],
     "CHANGELOG.md": [
+      "#ordered-queries-on-four-local-files",
       "#bypassing-the-queue-for-unbuffered-stdout",
       "#batching-output-between-input-refills",
       "#keeping-the-final-value-of-mandatory-object-paths",

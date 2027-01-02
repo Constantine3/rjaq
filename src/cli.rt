@@ -38,6 +38,7 @@ Apply FILTER (default: .) to each input. Read stdin when no files are given.
   -r, --raw-output          Write strings without quotes
       --raw-output0         Terminate each output with NUL
   -j, --join-output         Raw output without newlines
+      --jobs N              Read independent JSON files concurrently (1-32, default 1)
       --unbuffered          Flush each result (grouped output still waits for success)
   -S, --sort-keys           Sort object keys
   -C, --color-output        Force color
@@ -80,6 +81,7 @@ pub struct Options {
     pub truncate_strings: Option<usize>,
     pub skip_invalid: bool,
     pub no_env: bool,
+    pub jobs: Option<usize>,
     pub max_output_bytes: Option<usize>,
     pub max_row_bytes: Option<usize>,
     pub max_groups: Option<usize>,
@@ -335,6 +337,11 @@ impl Options {
         },
         "skip-invalid" => self.skip_invalid = true,
         "no-env" => self.no_env = true,
+        "jobs" => {
+            let n = argument(args, flag)?.parse::<usize>().unwrap_or(0);
+            if n == 0 || n > 32 { return Err("--jobs expects an integer from 1 to 32".to_string()); }
+            self.jobs = Some(n);
+        },
         "max-output-bytes" => {
             self.max_output_bytes = Some(argument(args, flag)?.parse::<usize>()
                 .map_err(|_| "--max-output-bytes expects a nonnegative integer".to_string())?);
