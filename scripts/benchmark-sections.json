@@ -151,7 +151,8 @@
       "counting-bytes-in-csv-and-tsv-records"
     ],
     "docs/benchmark-history/paired-builds.md": [
-      "comparing-long-log-memory-and-spill"
+      "comparing-long-log-memory-and-spill",
+      "streaming-twenty-queries-on-a-300-mb-export"
     ],
     "docs/benchmark-history/yaml-stream.md": [
       "reading-yaml-before-eof"
@@ -622,12 +623,23 @@
     "appending-after-an-empty-branch": [
       2,
       "docs/benchmarks/append-after-empty.jsonl"
+    ],
+    "streaming-twenty-queries-on-a-300-mb-export": [
+      2,
+      "docs/benchmarks/offline-logs/before.jsonl",
+      "docs/benchmarks/offline-logs/after.jsonl",
+      "docs/benchmarks/offline-logs/lower-budget.jsonl",
+      "docs/benchmarks/offline-logs/filtered-groups.jsonl",
+      "docs/benchmarks/offline-logs/maximum.jsonl",
+      "docs/benchmarks/offline-logs/endpoints.jsonl",
+      "docs/benchmarks/offline-logs/percentiles.jsonl"
     ]
   },
   "incoming": {
     ".github/PULL_REQUEST_TEMPLATE.md": ["#choosing-comparison-tools", "#"],
     "AGENTS.md": ["#choosing-comparison-tools", "#stable-releases", "#"],
     "CHANGELOG.md": [
+      "#streaming-twenty-queries-on-a-300-mb-export",
       "#appending-after-an-empty-branch",
       "#updating-counters-in-a-fold",
       "#keeping-direct-overwrites-in-a-fold",

@@ -8,6 +8,11 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- See the [20-query log comparison](docs/ai-benchmarks.md#streaming-twenty-queries-on-a-300-mb-export)
+  for the following four slurp optimizations. The maximum peak RSS was
+  23.84 MiB in the 300 MB synthetic run. The report includes slower
+  controls, memory increases and separate spill measurements.
+
 - For `-s 'map(.duration_ms) | sort | .[(length * 0.95 | floor)]'`
   and filtered variants, retain the mapped values instead of every input
   record. The original sort still needs memory for the column and workspace.

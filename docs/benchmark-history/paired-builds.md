@@ -148,3 +148,113 @@ p=docs/benchmarks/paired-builds
 python3 scripts/compare_builds.py read "$p/prior.json"
 python3 scripts/compare_builds.py read "$p/stable.json"
 ```
+
+## Streaming twenty queries on a 300 MB export
+
+On 2027-01-02 two development builds ran the same 20 jq queries on a
+synthetic export of 300,000 rows (300,000,000 bytes). It mixes requests,
+model usage, retries and tool events. Rows cycle through 512, 640, 800 and
+2,048 bytes, including LF. The [generator and exact commands](../../scripts/log_queries.py)
+use no private records. Each process read a local file on stdin, with
+affinity to one Linux x86-64 CPU. First-result time includes startup and
+ends at the first complete output line. Wall time ends at process exit.
+Peak RSS comes from GNU time. No release or peer ranking is inferred.
+
+All 20 outputs matched the pinned official jq in both builds, including
+byte count, line count, SHA-256 and successful exit without diagnostics.
+The [initial run](../benchmarks/offline-logs/before.jsonl) on `bd3b2b5`
+failed the 32 MiB limit on five slurps. The [updated run](../benchmarks/offline-logs/after.jsonl)
+on `0829fb5` passed all 20. Peak RSS reached 24,416 KiB on duration-p95.
+This is a fixture-specific acceptance check. Exact percentiles still
+store the projected column. More values or larger selected fields can
+exceed this target. Full commit IDs and executable hashes are in each log.
+
+**Acceptance observations**
+
+Each arrow gives the earlier and later observation from single runs.
+For example, optional-cache took longer and its first line arrived later.
+Failed-requests and tool-failures both used 252 KiB more. Small changes
+include host and process startup variation. First-failure stops early.
+
+| Query | Wall ms | First ms | Peak KiB |
+| --- | ---: | ---: | ---: |
+| request-id | 593.88 → 581.17 | 4.50 → 3.97 | 2916 → 2912 |
+| nested-tokens | 601.74 → 603.01 | 4.08 → 3.80 | 2916 → 2912 |
+| optional-cache | 649.77 → 654.61 | 4.08 → 9.26 | 2916 → 2912 |
+| failed-requests | 369.53 → 359.71 | 4.08 → 4.93 | 2660 → 2912 |
+| tool-failures | 423.51 → 410.77 | 8.84 → 4.54 | 2660 → 2912 |
+| failure-lines | 663.38 → 612.87 | 5.91 → 3.80 | 5284 → 5276 |
+| slow-calls | 621.07 → 607.18 | 3.82 → 4.47 | 5284 → 5276 |
+| first-failure | 1.64 → 1.65 | 1.49 → 1.49 | 2908 → 2904 |
+| last-retry | 595.37 → 569.87 | 594.86 → 569.42 | 5280 → 5272 |
+| service-counts | 664.70 → 654.85 | 664.28 → 654.39 | 5288 → 5284 |
+| output-usage | 657.83 → 639.68 | 657.45 → 639.25 | 5280 → 5276 |
+| total-usage | 414.66 → 401.47 | 414.26 → 401.01 | 2916 → 2912 |
+| tool-count | 342.73 → 335.07 | 342.29 → 334.67 | 2916 → 2912 |
+| status-groups | 340.44 → 326.10 | 340.20 → 325.70 | 2916 → 2912 |
+| slowest-per-tool | 397.27 → 376.35 | 396.80 → 375.89 | 2916 → 2912 |
+| errors-per-tool | 679.21 → 342.37 | 621.83 → 341.95 | 713232 → 2912 |
+| slowest | 656.10 → 341.39 | 600.78 → 341.00 | 711404 → 2912 |
+| run-bounds | 641.83 → 336.35 | 584.19 → 335.92 | 711464 → 2912 |
+| duration-p95 | 677.81 → 396.67 | 618.98 → 394.65 | 732740 → 24416 |
+| search-p95 | 723.86 → 348.02 | 667.26 → 347.12 | 718664 → 10592 |
+
+**High cardinality**
+
+A separate query counted 75,000 run IDs in the same export. All 75,000
+result lines (2,250,000 bytes) matched jq. With a 2 MiB group budget the
+updated build reported 2,097,152 peak accounted bytes and wrote 31,133,648
+spill bytes. Process RSS peaked at 8,288 KiB. In a
+[second run](../benchmarks/offline-logs/lower-budget.jsonl) all 20 checks
+still passed. At 512 KiB the group state peaked at 524,288 bytes and
+process RSS at 4,448 KiB. This saved memory while increasing writes to
+36,445,706 bytes. Both used three merge passes. The configured budget
+covers grouping, separate from the process and its current input record.
+
+**Paired observations**
+
+Each comparison uses the same export, the same jq oracle, a warm-up on
+each side and five measured trials per build in alternating order.
+The table shows medians. The logs keep every sample including trial zero.
+
+- [Filtered groups](../benchmarks/offline-logs/filtered-groups.jsonl) from `5a7071d` to `5ce5d1c`.
+- [Last maximum](../benchmarks/offline-logs/maximum.jsonl) from `5ce5d1c` to `75010ff`. The grouped control took 4.95 ms longer and used 24 KiB more.
+- [First and last](../benchmarks/offline-logs/endpoints.jsonl) from `75010ff` to `1d490d7`. The maximum control took 4.04 ms longer.
+- [Percentiles](../benchmarks/offline-logs/percentiles.jsonl) from `1d490d7` to `0829fb5`. The endpoint control used 4 KiB more.
+
+| Change | Query | Wall ms | First ms | Peak KiB |
+| --- | --- | ---: | ---: | ---: |
+| filtered-groups | status-groups | 328.21 → 318.57 | 327.73 → 318.17 | 2916 → 2900 |
+| filtered-groups | errors-per-tool | 656.08 → 340.00 | 598.97 → 339.56 | 713228 → 2900 |
+| maximum | slowest-per-tool | 373.01 → 377.96 | 372.50 → 375.46 | 2900 → 2924 |
+| maximum | slowest | 650.85 → 338.81 | 593.99 → 338.41 | 711672 → 2924 |
+| endpoints | slowest | 339.10 → 343.14 | 338.64 → 342.70 | 2924 → 2908 |
+| endpoints | run-bounds | 616.27 → 338.12 | 560.09 → 337.69 | 711756 → 2908 |
+| percentiles | run-bounds | 331.79 → 328.82 | 331.36 → 328.21 | 2908 → 2912 |
+| percentiles | duration-p95 | 638.57 → 396.95 | 580.53 → 394.83 | 732960 → 24416 |
+| percentiles | search-p95 | 686.96 → 350.04 | 630.14 → 349.06 | 718916 → 10592 |
+
+**Reproduction**
+
+Build each revision in a clean worktree with `RJAQ_PREBUILT=1 ./scripts/setup.sh`
+and compare the CLI with its Rattle verdict. Save the executables and run
+the following in the reporting checkout, with full revisions in `A` and
+`B`, binaries in `BEFORE` and `AFTER`, and the pinned jq in `JQ`.
+Use the acceptance builds for the first three commands. For a paired run
+set the variables for that pair and repeat `--case` for each table row.
+
+```sh
+python3 scripts/log_queries.py --candidate "$AFTER" --revision "$B" --jq "$JQ"
+python3 scripts/log_queries.py --candidate "$AFTER" --revision "$B" --jq "$JQ" --budget 524288
+python3 scripts/log_queries.py --candidate "$BEFORE" --revision "$A" --jq "$JQ"
+python3 scripts/measure_logs.py logs --case errors-per-tool --case status-groups \
+  --before "$BEFORE" "$A" --after "$AFTER" "$B" --jq "$JQ"
+```
+
+The earlier acceptance run exits 1 for its five memory failures.
+Separately, `python3 tests/log_paths.py "$AFTER" --before "$BEFORE" --jq "$JQ"`
+on `5a7071d` and `0829fb5` compared 1,152 seeded cases with the forced
+whole-record evaluator. This includes malformed suffixes and structured
+errors. All matched, including 810 shared cases checked live against jq.
+The [proof scope](../semantics.md#filtering-before-a-slurped-reduction)
+describes the assumptions on row reads, reduction and final publication.
