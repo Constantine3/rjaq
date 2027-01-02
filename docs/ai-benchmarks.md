@@ -529,3 +529,5 @@ The recorded inputs and outcomes remain available in the
 ## [Batching output between input refills](benchmark-history/paired-builds.md#batching-output-between-input-refills)
 
 ## [Bypassing the queue for unbuffered stdout](benchmark-history/paired-builds.md#bypassing-the-queue-for-unbuffered-stdout)
+
+## [Ordered queries on four local files](benchmark-history/paired-builds.md#ordered-queries-on-four-local-files)

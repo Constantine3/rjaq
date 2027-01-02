@@ -8,6 +8,9 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- See the [four-file comparison](docs/ai-benchmarks.md#ordered-queries-on-four-local-files) for throughput,
+  first-result delays, single-job regressions and peak RSS at each setting.
+
 - Coalesce adjacent output on the same stream inside a file queue to
   avoid stalling workers on short records. Keep diagnostics in order.
 
