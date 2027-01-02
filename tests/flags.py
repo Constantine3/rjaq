@@ -1372,7 +1372,8 @@ class Flags(unittest.TestCase):
         self.check(read, b'v: 12#ref\nw: 12 # note\n', b'{"v":"12#ref","w":12}\n')
         self.check(read, b'[12#ref, +1#x, -2.5#part, 3e2#ref, 1.e2#tag, "+1", +1, -2, 3e2]',
                    b'["12#ref","+1#x","-2.5#part","3e2#ref","1.e2#tag","+1",1,-2,3e2]\n')
-        self.check(["-c", "."], b'12#ref', b'12\n')
+        self.check(["-c", "."], b'12#ref', status=5)
+        self.check(["-c", "."], b'12 #ref', b'12\n')
         self.check(["--from", "toml", "-c", "."], b'n = 12#ref', b'{"n":12}\n')
         for source in (plain, quoted):
             with self.subTest(source=source), tempfile.TemporaryDirectory() as tmp:

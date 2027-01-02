@@ -268,7 +268,7 @@ impl Events {
     }
 }
 
-fn boundary(byte: Option<u8>, seq: bool) -> bool {
+pub(super) fn boundary(byte: Option<u8>, seq: bool) -> bool {
     (seq && byte == Some(RS)) || matches!(byte, None | Some(b' ' | b'\t' | b'\r' | b'\n' | b',' | b':' | b'[' | b']' | b'{' | b'}' | b'"'))
 }
 
@@ -396,10 +396,15 @@ impl<S: Source> Reader<S> {
             Some(b':') => return Err(self.event_error("':' not as part of an object")),
             _ => {}
         }
-        let start = self.offset();
-        if !matches!(first, Some(b'b')) && let Ok(value) = self.scalar(true)
-            && boundary(self.peek(), self.sequence())
-        {
+        let token = if first == Some(b'b') { None } else { Some(self.scalar(true)) };
+        // `nu` starts a literal and `na` can start a number. Looking at
+        // the first byte and the length would misclassify `nan1`.
+        let literal = match &token {
+            Some(Ok(Value::Null | Value::Bool(_))) => true,
+            Some(Err(e)) => e.starts_with("invalid JSON literal at byte "),
+            _ => false,
+        };
+        if let Some(Ok(value)) = token && boundary(self.peek(), self.sequence()) {
             // A bare token ends at its delimiter. A quote, by contrast,
             // completes a top-level string without consuming another byte.
             if top {
@@ -416,8 +421,6 @@ impl<S: Source> Reader<S> {
         }
         self.number_start = None;
         self.prefix.clear();
-        let literal = matches!(first, Some(b't' | b'f'))
-            || (first == Some(b'n') && self.offset().saturating_sub(start) >= 2);
         while !boundary(self.peek(), self.sequence()) {
             self.advance(1);
         }

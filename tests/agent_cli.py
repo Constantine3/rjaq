@@ -1218,6 +1218,37 @@ class AgentCLI(unittest.TestCase):
             self.assertNotIn(suffix.encode(), p.stderr)
             self.assertLess(len(p.stderr), 120)
 
+    def test_bare_values_must_end_before_a_new_record(self):
+        for program in filter(None, [self.program, self.jq]):
+            for data, message in [
+                (b"01 truefalse", b"Invalid literal at EOF at line 1, column 12"),
+                (b"1\nNaN1\n", b"Invalid numeric literal at line 3, column 0"),
+                (b"1\n-INFINITY9 ", b"Invalid numeric literal at line 2, column 11"),
+            ]:
+                with self.subTest(data=data):
+                    p = run(program, ["-c", "."], data)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr),
+                                     (5, b"1\n", b"jq: parse error: " + message + b"\n"))
+            for token, expected in [(b"nan1", b"Invalid numeric literal"), (b"+nu", b"Invalid numeric literal"),
+                                    (b"null1", b"Invalid literal"), (b"nu", b"Invalid literal")]:
+                p = run(program, ["--stream-errors", "-c", "."], token + b"\n")
+                self.assertEqual((p.returncode, p.stdout, p.stderr),
+                                 (0, b'["' + expected + b' at line 2, column 0",[]]\n', b""))
+            p = run(program, ["--stream", "-c", "."], b"[-NaN,+NaN,inf]\n")
+            self.assertEqual((p.returncode, p.stdout, p.stderr),
+                             (0, b"[[0],null]\n[[1],null]\n[[2],1.7976931348623157e+308]\n[[2]]\n", b""))
+        # An invalid, unselected field must still abort an in-place edit.
+        data = b'{"id":1}\n{"id":2,"other":NaN1}\n'
+        for query in [".id", "def read_id: .id; read_id"]:
+            p = run(self.program, ["-c", query], data)
+            self.assertEqual((p.returncode, p.stdout, p.stderr),
+                             (5, b"1\n", b"jq: parse error: Invalid numeric literal at line 2, column 21\n"))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "rows"
+            path.write_bytes(data)
+            p = run(self.program, ["-ci", ".id", path])
+            self.assertEqual((p.returncode, p.stdout, path.read_bytes()), (5, b"", data))
+
     def test_json_bom_applies_once_per_file(self):
         with tempfile.TemporaryDirectory() as directory:
             for n in (1, 2):

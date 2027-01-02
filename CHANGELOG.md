@@ -8,6 +8,13 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking** — JSON input recognizes signed and case-insensitive forms
+  of `NaN`, `Inf` and `Infinity`. The JSON output still contains only
+  finite numbers or `null`. A bare token with a suffix such as `NaN1`
+  or `truefalse` is now a parse error. Separate records with a newline,
+  including when only one field is selected. Leave whitespace before
+  a trailing XJON comment, for example `12 # text` instead of `12#text`.
+
 - **Breaking** — `implode` converts numeric Unicode code points, truncating
   positive fractions and replacing out-of-range values and UTF-16 surrogates
   with U+FFFD. Non-numbers and NaN report a type error. `explode` replaces
