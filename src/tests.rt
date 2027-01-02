@@ -748,7 +748,14 @@ fn text_and_byte_slices() {
 #[unconfined]
 fn typed_error_and_paths() {
     check("try error({x:1}) catch .x", "null", &["1"]);
-    check("[path(.[] // .)]", "[null,2]", &["[[0],[1]]"]);
+    check("[path(.[] // .)]", "[null,2]", &["[[1]]"]);
+    check("[path(.[] // .)]", "[null,false]", &["[[]]"]);
+    check(
+        "((.a,.b)//.c) |= 1", r#"{"a":false,"b":true,"c":0}"#,
+        &[r#"{"a":false,"b":1,"c":0}"#],
+    );
+    check("((.[0],.[1]) // .[2]) |= empty", "[false,1,2]", &["[false,2]"]);
+    check("((.[0],.[1]) // .[2]) |= empty", "[1,2,3]", &["[3]"]);
 }
 
 #[test]

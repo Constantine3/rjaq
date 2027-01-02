@@ -2515,7 +2515,7 @@ class AgentCLI(unittest.TestCase):
             ('path(.[try input catch "b"] // .x)', b"[1,]", b'["x"]\n'),
             ('{"a":false,"x":7} | (.a // .x) |= .+1', b"", b'{"a":false,"x":8}\n'),
             ('{"a":null,"x":7} | (.a // .x) = 1', b"", b'{"a":null,"x":1}\n'),
-            ('{"a":1,"b":2,"x":3} | path(.[input] // .x), input', b'"a" "b" "c"', b'["b"]\n"c"\n'),
+            ('{"a":1,"b":2,"x":3} | path(.[input] // .x), input', b'"a" "b" "c"', b'["a"]\n"b"\n'),
         ]:
             for flags in ([], ["--json-errors"]):
                 with self.subTest(query=query, flags=flags):

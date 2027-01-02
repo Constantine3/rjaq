@@ -244,28 +244,6 @@ fn only_null_and_false_are_falsy() {
     }
 }
 
-// For paths and updates the alternative operator chooses an entire
-// expression. A false or null result may still point to a selected slot.
-#[unconfined]
-fn alternative<'a>(l: &'a Expr, r: &'a Expr, input: &Value, env: &Env) -> Result<&'a Expr, Signal> {
-    let id = env.id()?;
-    let result = eval(l, input, env, &mut |v| {
-        if truthy(v) {
-            Err(Signal::Stop(id))
-        } else {
-            Ok(())
-        }
-    });
-    match result {
-        Ok(()) => Ok(r),
-        Err(Signal::Stop(n)) if n == id => Ok(l),
-        // Retrying a failed read would see EOF and could commit an empty
-        // edit. Only ordinary filter errors can select the left path.
-        Err(Signal::Error(_) | Signal::Diagnostic(_, Origin::Evaluation)) => Ok(l),
-        Err(e) => Err(e),
-    }
-}
-
 #[unconfined]
 pub fn run(
     expr: &Expr,
