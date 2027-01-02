@@ -66,6 +66,24 @@ date and emits `4420070400` as in the
 [upstream calendar tests](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/tests/jq.test#L2178-L2190).
 The [CLI checks](../tests/agent_cli.py) replay both behaviors. The
 supported normalized year range remains -9999 through 9999.
+In 1.8.2 `fromdate` and `fromdateiso8601` use the UTC format
+`%Y-%m-%dT%H:%M:%SZ`. For example `"1970-01-01T00:00:00.123456Z"`
+is a format error with status 5. Normalize offsets before export. The
+rjaq fractional format extension supports
+`strptime("%FT%T.%fZ") | mktime + (.[5] - (.[5] | floor))` for UTC input.
+
+Keep the following exceptions visible in the CLI comparison.
+
+- jq 1.8.2 maps `"2023-02-29T00:00:00Z"` to March 1. rjaq rejects
+  this invalid day to avoid counting an event in the wrong bucket.
+  See the [upstream ISO parser](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/src/builtin.c#L1797-L1814).
+- For `"1970-01-01T00:00:60Z" | fromdate | todate`, 1.8.2 advances
+  the minute. rjaq keeps `00:00:59` as in the [leap second test](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/tests/jq.test#L2333-L2336).
+- The release emits `0-01-01T00:00:00Z` for the beginning of year
+  zero. rjaq preserves the [four-digit year](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/tests/jq.test#L2318-L2322).
+  For `-0.25 | todate` use the corrected `1969-12-31T23:59:59Z`
+  instead of the release's `1970-01-01T00:00:00Z`.
+
 Use the original event timestamp when grouping subsecond events.
 `mktime` consumes whole civil seconds, even on fractional inputs.
 

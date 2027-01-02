@@ -83,7 +83,7 @@ src/builtins/regex.rt	impl Parser::peek	0	1	1	40b8160a08ca4f2cf2bd5b2937dc14df3f
 src/builtins/regex.rt	impl Parser::read	0	4	0	4b7b86099a4592a015831fb688870d6426c94a8a02ea065497055104f8ba77bf
 src/builtins/regex.rt	word_edges	0	4	1	1a8fcf7b50c0b6b872c48d5d7df9e36dd4557232593fd10f8955e906410d6b0f
 src/builtins/special.rt	is_subnormal	0	2	1	c58229f718b9f43c09cac08aeb2b2c5ab0c11391fab8b1c3ad91cc21fc323bf2
-src/builtins/time.rt	checked_micros	0	1	0	e985964550d63456e0a501c255b4eaf4f210a56629f62b4ab40a29caf9209113
+src/builtins/time.rt	checked_micros	0	1	0	a5c188becd72f0e82e7bd47823e1b0345909bc35279ac3c898023ae85da21b7d
 src/builtins/time.rt	field_width	0	1	0	c98d3330f2f43553c37525fbd5cdda5750fa9b85b2c4802004f945ca41561bf2
 src/builtins/time.rt	impl Cursor < '_ >::digits	0	6	0	1111ac7abe2708f9e2fcf4f09dac06c1ca312863c08d16cc4503878be46040ee
 src/builtins/time.rt	impl Cursor < '_ >::peek	0	1	1	e237eea303cc6468ed6121c61105ab345e6abbee57ac29e2af488f8d1a5e917b

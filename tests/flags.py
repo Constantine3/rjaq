@@ -1205,12 +1205,25 @@ class Flags(unittest.TestCase):
         self.check(["-r", fmt], b"[2024,2,10,2,30,0] [2024,10,3,1,30,0]",
                    b"1710055800 -0500 EST\n1730611800 -0400 EDT\n", TZ="America/New_York")
 
+    def test_calendar_range_applies_after_the_local_offset(self):
+        err = b'"error converting number of seconds since epoch to datetime"\n'
+        query = "try localtime catch ."
+        self.check(["-c", query], b"253402300800 -377705116800",
+                   b"[9999,11,31,16,0,0,5,364]\n" + err, TZ="Etc/GMT+8")
+        self.check(["-c", query], b"253402300799 -377705116801",
+                   err + b"[-9999,0,1,7,59,59,1,0]\n", TZ="Etc/GMT-8")
+        self.check(["-c", "try gmtime catch ."], b"253402300800 -377705116801",
+                   err * 2, TZ="UTC")
+
     def test_epoch_microseconds(self):
         # Keep exact microseconds while truncating finer timestamps toward zero.
         for sign, stamp in [(b"", b"1970-01-01T00:00:01.000001Z"),
                             (b"-", b"1969-12-31T23:59:58.999999Z")]:
             for seconds in (b"1.000001", b"1.0000019"):
-                self.check(["-r", "todate"], sign + seconds, stamp + b"\n")
+                self.check(["-r", 'strftime("%FT%T%.fZ")'], sign + seconds, stamp + b"\n")
+                self.check(["-r", "todate"], sign + seconds, stamp.split(b".")[0] + b"Z\n")
+        self.check(["-c", '[todate,strftime("%T"),gmtime[5]]'], b"-0.0000001",
+                   b'["1969-12-31T23:59:59Z","23:59:59",59.9999999]\n')
 
     def test_yaml_padded_decimals(self):
         data = b'{"x":[00.5,+001.30,-000.2,001e-01,00e2,-000.00]}'
