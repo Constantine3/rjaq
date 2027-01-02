@@ -10,7 +10,7 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 - `reduce` can append to an owned array when the step starts with
   `empty,`, avoiding a full copy per item. A local definition named
-  `empty` still runs normally.
+  `empty` still runs normally. See the [before and after measurements](docs/ai-benchmarks.md#appending-after-an-empty-branch).
 
 - **Breaking fix**. `input` past the last record raises `"break"`
   (status 5 if uncaught). Use `inputs` to consume the remaining

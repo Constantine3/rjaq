@@ -112,7 +112,8 @@
       "requesting-json-workers",
       "timing-ordered-jsonl-workers",
       "updating-counters-in-a-fold",
-      "keeping-direct-overwrites-in-a-fold"
+      "keeping-direct-overwrites-in-a-fold",
+      "appending-after-an-empty-branch"
     ],
     "docs/benchmark-history/event-paths.md": [
       "signed-components-of-event-paths",
@@ -617,12 +618,17 @@
       2,
       "docs/benchmarks/direct-overwrite.jsonl",
       "docs/benchmarks/fold-counters.jsonl"
+    ],
+    "appending-after-an-empty-branch": [
+      2,
+      "docs/benchmarks/append-after-empty.jsonl"
     ]
   },
   "incoming": {
     ".github/PULL_REQUEST_TEMPLATE.md": ["#choosing-comparison-tools", "#"],
     "AGENTS.md": ["#choosing-comparison-tools", "#stable-releases", "#"],
     "CHANGELOG.md": [
+      "#appending-after-an-empty-branch",
       "#updating-counters-in-a-fold",
       "#keeping-direct-overwrites-in-a-fold",
       "#choosing-comparison-tools",

@@ -31,6 +31,16 @@ def counters(work):
         yield name, source, ["-nc", "reduce inputs as $r ({}; " + step + ")"]
 
 
+def append(work):
+    source = work / "null.json"
+    source.write_bytes(b"null")
+    for name, prefix in [("plain", ""), ("empty", "empty, ")]:
+        yield name, source, ["-c", f"reduce range(100000) as $x ([]; {prefix}. + [$x])"]
+
+
+WORKLOADS = {"counters": counters, "append": append}
+
+
 def measure(program, args, source, work, timeout=240):
     """Measure the whole command and hash all visible output without buffering it."""
     rss = work / "time"
@@ -85,7 +95,7 @@ def record(**fields):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("workload", choices=["counters"])
+    parser.add_argument("workload", choices=WORKLOADS)
     parser.add_argument("--jq", type=Path, required=True)
     for name in ["before", "after"]:
         parser.add_argument(f"--{name}", metavar=("BINARY", "REVISION"), nargs=2, required=True)
@@ -105,7 +115,7 @@ def main():
            builds={k: v for k, (_, v) in sides.items()})
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        for name, source, argv in counters(work):
+        for name, source, argv in WORKLOADS[args.workload](work):
             control = measure(jq, argv, source, work)
             record(kind="query", name=name, argv=argv, source=file_sha(source),
                    bytes=source.stat().st_size, expected=control["output"])

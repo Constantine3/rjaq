@@ -585,3 +585,27 @@ Repeat the previous command with `--after` set to the verified binary
 at `ef4b7110e17c3099e1d38ccf6519f62215060a43` and that full revision.
 Use `400469a` and `1c018ae` respectively for the two earlier builds,
 with the full revisions above.
+
+## Appending after an empty branch
+
+On 2027-01-02 we ran `reduce range(100000) as $x ([]; empty, . + [$x])`
+and the same query without `empty,` on one JSON null. This isolates
+the cost of repeatedly copying the growing array. The final array is
+still held in memory. Both development builds produced the same compact
+output as jq. Medians exclude the warm-up for each build and use five
+alternating trials on one CPU. First result includes the entire array and
+its final newline. See the [raw samples](benchmarks/append-after-empty.jsonl).
+
+| Case | Wall (ms) | First result (ms) | Peak RSS (KiB) |
+| --- | ---: | ---: | ---: |
+| Plain append | 10.61 → 10.47 | 10.42 → 10.35 | 6,488 → 6,488 |
+| After empty | 17,568.04 → 10.84 | 17,567.68 → 10.62 | 48,216 → 6,488 |
+
+The plain timings were close. Small differences may reflect run-to-run
+variation. Reproduce with the verified binaries for the two revisions.
+
+```sh
+python3 scripts/measure_logs.py append --jq "$JQ" \
+  --before "$BEFORE" ec33319baffd5700408c662dd46b7f1ce2dccd00 \
+  --after "$AFTER" e6439de8f9da1445bf6f62df0410761fe1577993
+```
