@@ -61,7 +61,13 @@ The [upstream correction](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94
 advances a whole character. rjaq returns `[0,1,2,3,4,5]` as in
 [the upstream regression](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/tests/onig.test#L26-L29).
 Both exit 0 with empty stderr. The [CLI check](../tests/agent_cli.py)
-retains both observations. To verify the pinned Unicode word table and
+retains both observations. A global replacement also counts each gap
+once. On `"aé"`, `-c 'gsub(""; "-")'` gives `"-a-é--"` with jq 1.8.2
+and `"-a-é-"` with rjaq and the
+[corrected upstream implementation](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/tests/onig.test#L31-L33).
+The two successful commands produce no diagnostics.
+
+To verify the pinned Unicode word table and
 the 512 scan and match cases, run
 `python3 tests/regex_word.py --jq /path/to/jq --candidate bazel-bin/rjaq`.
 Seven rows exercise the UTF-8 bug. The remaining 505 agree with the

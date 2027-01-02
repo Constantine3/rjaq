@@ -581,6 +581,13 @@ class AgentCLI(unittest.TestCase):
                 p = run(program, ["-c", query], data)
                 self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
 
+    def test_empty_string_replacements_step_over_whole_characters(self):
+        data = '"aé"\n'.encode()
+        for program, text in ((self.program, '"-a-é-"\n'), (self.jq, '"-a-é--"\n')):
+            if program:
+                p = run(program, ["-c", 'gsub(""; "-")'], data)
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, text.encode(), b""))
+
     def test_numeric_strings_do_not_expand_exponents_or_emit_invalid_json(self):
         def bounded():
             resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
