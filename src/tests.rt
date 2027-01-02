@@ -1640,6 +1640,23 @@ fn array_difference_preserves_left_values() {
 
 #[test]
 #[unconfined]
+fn containment_checks_only_outer_types() {
+    check(
+        r#"[.[] as $x | .[] as $y | $x | contains($y)]"#,
+        "[true,false]", &["[true,false,false,true]"],
+    );
+    check(
+        r#"[contains([2]), contains(["2"]), contains([{"n":2}]), inside(["2",{"n":"2"}])]"#,
+        r#"["2",{"n":"2"}]"#, &["[false,true,false,true]"],
+    );
+    check(
+        "try inside([]) catch .", "null",
+        &[r#""array ([]) and null (null) cannot have their containment checked""#],
+    );
+}
+
+#[test]
+#[unconfined]
 fn searches_fall_back_to_lookup_outside_sequence_pairs() {
     check(
         r#"[indices("x"),index("x"),rindex("x"),indices("y"),index("z"),rindex("z")]"#,

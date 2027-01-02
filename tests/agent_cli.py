@@ -301,6 +301,19 @@ class AgentCLI(unittest.TestCase):
                         self.assertEqual(set(dest.parent.iterdir()), {dest})
                         dest.unlink()
 
+    def test_opposite_booleans_have_the_same_containment_type(self):
+        for query, data in (("contains(false)", b"true\n"), ("inside(true)", b"false\n")):
+            with self.subTest(query=query):
+                result = run(self.program, ["-c", query], data)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"false\n", b""))
+                if self.jq:
+                    # jq 1.8.2 compares its internal true and false tags.
+                    ref = run(self.jq, ["-c", query], data)
+                    self.assertEqual((ref.returncode, ref.stdout, ref.stderr), (
+                        5, b"", b"jq: error (at <stdin>:1): boolean (true) and boolean (false) "
+                        b"cannot have their containment checked\n",
+                    ))
+
     def test_base64_padding_cannot_hide_another_payload(self):
         for query in ("@base64d", 'format("base64d")'):
             for encoded, old in [("YQ==YmM=", b"a\n"), ("=YWJj", b"\n"), ("YW=Jj", b"a\n")]:
