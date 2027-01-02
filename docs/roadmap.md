@@ -2,8 +2,6 @@
 
 [<img src="rjaq-logo.png" width="92" align="right" alt="rjaq home">](../README.md)
 
-English | [简体中文](roadmap.zh-CN.md)
-
 ## Highest priority · jq semantics in AnTT
 
 [100% jq feature and syntax compatibility](compatibility.md#jq-compatibility-policy) governs every workstream.
@@ -73,7 +71,7 @@ These goals can ship independently across 0.x releases. Open an issue when a cha
   memory limits. Link each guarantee to a test or example. Identify extensions
   and [differences from pinned jaq and jq](compatibility.md).
 - Document compatibility changes, deprecations, maintenance releases, tested
-  platforms, toolchain revisions and regression reporting in both languages.
+  platforms, toolchain revisions and regression reporting.
 - Extend Rattle contracts for parser state, field selection and aggregation.
   Keep the [development guide](development.md#formal-verification-with-rattle) explicit about which properties have proofs
   and which rely on tests.

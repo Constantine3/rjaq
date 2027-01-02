@@ -1,7 +1,5 @@
 # Group agent traces within a memory budget
 
-English | [简体中文](grouping.zh-CN.md)
-
 [User guide](guide.md#out-of-order-traces-and-group-limits)
 
 ## Out-of-order traces and group limits

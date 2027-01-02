@@ -1,4 +1,4 @@
-"""Measure Markdown by locale and enforce nonblank line limits on paired reader pages."""
+"""Measure registered Markdown and enforce nonblank line limits on reader pages."""
 import json
 import os
 from pathlib import Path
@@ -30,7 +30,7 @@ def policy():
     data = json.loads(INVENTORY.read_text(encoding="utf-8"), object_pairs_hook=unique)
     if (not isinstance(data, dict) or not isinstance(data.get("required"), list)
             or not all(isinstance(name, str) for name in data["required"])
-            or not isinstance(data.get("pending"), dict)):
+            or not isinstance(data.get("bilingual"), list)):
         raise ValueError(f"{INVENTORY.name}: invalid documentation inventory")
     limits = data.get("line_limits")
     if not isinstance(limits, dict) or limits.keys() != set(READER_PAGES):
@@ -38,9 +38,9 @@ def policy():
     for name, limit in limits.items():
         if type(limit) is not int or limit <= 0:
             raise ValueError(f"{INVENTORY.name}: {name} needs a positive integer in line_limits")
-        if name not in data["required"] and name not in data["pending"]:
+        if name not in data["required"]:
             raise ValueError(f"{INVENTORY.name}: unregistered reader page {name}")
-    return limits, data["pending"]
+    return limits
 
 
 def counts(path):
@@ -52,29 +52,22 @@ def counts(path):
 
 
 def report():
-    limits, pending = policy()
-    pages, _ = discover(False)
+    limits = policy()
+    pages, pairs = discover()
     others = sorted(name for name in pages if name not in limits and not name.endswith(".zh-CN.md"))
     print("Documentation length by locale. Characters exclude whitespace.")
     failed = False
     print("Locale  Nonblank  Characters     Limit  Margin          Path")
     for en in (*READER_PAGES, *others):
-        for locale, path in (("en", en), ("zh-CN", en.removesuffix(".md") + ".zh-CN.md")):
+        for locale, path in [("en", en)] + ([("zh-CN", pairs[en])] if en in pairs else []):
             limit = limits.get(en)
-            if en in pending and locale == "zh-CN":
-                lines, chars, margin = "-", "-", f"pending #{pending[en]}"
-            else:
-                lines, chars = counts(path)
-                margin = "uncapped"
-                if limit is not None:
-                    margin = f"{limit - lines} left" if lines <= limit else f"{lines - limit} over"
-            note = ""
-            if en == OVERVIEW and en in pending and locale == "en":
-                note = " (shared history, future overview limit is advisory)"
-            elif en == "docs/stable-comparison.md":
-                note = " (generated comparison)"
+            lines, chars = counts(path)
+            margin = "uncapped"
+            if limit is not None:
+                margin = f"{limit - lines} left" if lines <= limit else f"{lines - limit} over"
+            note = " (generated comparison)" if en == "docs/stable-comparison.md" else ""
             print(f"{locale:<6}  {lines:>8}  {chars:>10}  {limit or '-':>8}  {margin:<14}  {path}{note}")
-            if limit is None or en in pending or 10 * lines < 9 * limit:
+            if limit is None or 10 * lines < 9 * limit:
                 continue
             exceeds = lines > limit
             failed = failed or exceeds

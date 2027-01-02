@@ -16,9 +16,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
-from stable_evidence import check_programs, digest, peer_digest, read_json, require
+from stable_evidence import CLI, NATIVE, check_programs, digest, peer_digest, read_json, require
 
-VARIANTS = {"tq-raised": "tq", "duckdb-single": "duckdb", "duckdb-eight": "duckdb"}
 LIMIT = 1 << 30
 CURL = ["curl", "-q", "--proto", "=https", "--proto-redir", "=https", "--fail", "--silent",
         "--show-error", "--retry", "2", "--max-time", "240"]
@@ -26,19 +25,16 @@ FIELDS = """{isDraft isPrerelease tagCommit{oid} tagName url publishedAt
              releaseAssets(first:100){nodes{name downloadUrl size digest}}}"""
 
 
-def repositories(peers, python_tag):
-    # Check Python Polars against its own release channel, even on days when
-    # its CLI or Rust package happens to be the repository's latest release.
+def repositories(peers):
     requests = []
     for name, tool in peers.items():
         project = tool["project"]
         require(re.fullmatch(r"[\w.-]+/[\w.-]+", project) and re.fullmatch("[a-z][a-z0-9]*", name)
                 and tool["source"] == f"https://github.com/{project}", f"{name}: invalid project")
         owner, repo = project.split("/")
-        release = f'release(tagName:"{python_tag}")' if name == "polars" else "latestRelease"
         requests.append(f'{name}:repository(owner:"{owner}",name:"{repo}"){{url '
                         'defaultBranchRef{target{oid}} readme:object(expression:"HEAD:README.md"){oid} '
-                        f'stable:{release}{FIELDS}}}')
+                        f'stable:latestRelease{FIELDS}}}')
     result = {}
     for start in range(0, len(requests), 6):
         query = "{" + " ".join(requests[start:start + 6]) + "}"
@@ -48,27 +44,6 @@ def repositories(peers, python_tag):
         result.update(reply["data"])
     require(set(result) == set(peers), "Unexpected upstream release response")
     return result
-
-
-def wheels(tool):
-    assets = []
-    versions = set()
-    for package, pinned in zip(("polars-runtime-32", "polars"), tool["assets"], strict=True):
-        source = f"https://pypi.org/pypi/{package}/json"
-        info = read_json(subprocess.check_output([*CURL, "--max-filesize", "33554432", source]))
-        version = info["info"]["version"]
-        require(re.fullmatch(r"\d+\.\d+\.\d+", version) and not info["info"]["yanked"],
-                f"{package}: no stable wheel")
-        versions.add(version)
-        expected = pinned["name"].replace(tool["tag"].removeprefix("py-"), version)
-        files = [f for f in info["urls"] if f["filename"] == expected and not f["yanked"]]
-        require(len(files) == 1 and re.fullmatch(r"https://files\.pythonhosted\.org/packages/[a-f0-9/]+/"
-                + re.escape(expected), files[0]["url"]), f"{package}: review wheel name or location")
-        row = files[0]
-        assets.append(dict(name=expected, url=row["url"], sha256=row["digests"]["sha256"], bytes=row["size"],
-                           timestamp=row["upload_time_iso_8601"]))
-    require(len(versions) == 1, "Polars package and runtime releases disagree")
-    return "py-" + versions.pop(), assets
 
 
 def next_name(value, old, new):
@@ -86,16 +61,10 @@ def github_asset(name, tool, release):
     require(len(rows) == 1 and rows[0]["downloadUrl"] == url, f"{name}: review Linux asset selection")
     row = rows[0]
     sha = row["digest"]
-    if sha is None:
-        # Some old uploads predate publisher digests. Only the original,
-        # independently reviewed bytes of these releases may be reused.
-        require(name in ("jp", "jj", "dsq") and tag == tool["tag"] and not pinned["published_sha256"],
-                f"{name}: missing release asset SHA-256")
-    else:
-        require(re.fullmatch("sha256:[0-9a-f]{64}", sha), f"{name}: invalid release digest")
-        sha = sha[7:]
+    require(isinstance(sha, str) and re.fullmatch("sha256:[0-9a-f]{64}", sha), f"{name}: invalid release digest")
+    sha = sha[7:]
     return dict(name=filename, url=url, bytes=row["size"], published_sha256=sha,
-                sha256=sha or pinned["sha256"], member=next_name(pinned.get("member"), tool["tag"], tag))
+                sha256=sha, member=next_name(pinned.get("member"), tool["tag"], tag))
 
 
 def file_hash(path):
@@ -172,25 +141,9 @@ def upgrade(cache, name, tool, paths, release, assets, observed):
     tag = release["tagName"]
     with TemporaryDirectory(dir=cache) as staging:
         dest = Path(staging)
-        if name == "polars":
-            packages = {}
-            for key, item in zip(("runtime_wheel", "polars_wheel"), assets, strict=True):
-                packages[key] = download(cache, item)
-                paths[key] = str(packages[key])
-            for key, package, member in (
-                ("program", "runtime_wheel", "_polars_runtime_32/_polars_runtime.abi3.so"),
-                ("runtime_init", "runtime_wheel", "_polars_runtime_32/__init__.py"),
-                ("polars_init", "polars_wheel", "polars/__init__.py"),
-            ):
-                item = assets[int(package == "polars_wheel")]
-                (dest / member).parent.mkdir(exist_ok=True)
-                unpack(packages[package], item, dest / member, member)
-                paths[key] = str(dest / member)
-            tool["files"] = {key: file_hash(Path(paths[key])) for key in tool["files"]}
-        else:
-            item, = assets
-            unpack(download(cache, item), item, dest / name, item["member"])
-            paths["program"] = str(dest / name)
+        item, = assets
+        unpack(download(cache, item), item, dest / name, item["member"])
+        paths["program"] = str(dest / name)
         program = Path(paths["program"])
         identity = elf_identity(program)
         if tool.get("elf_interpreter_name"):
@@ -227,15 +180,15 @@ def version(tag):
 
 def prepare(tools, paths, cache):
     """Return candidate tools, private path mapping and a path-free public survey."""
-    peers = {k: v for k, v in tools.items() if k not in VARIANTS}
+    require(set(tools) == set(CLI[1:] + NATIVE), "Unexpected comparison tools")
+    peers = tools
     require(set(paths) == set(peers) | {"rjaq"}, "Unexpected private peer inventory")
     check_programs(peers, {k: paths[k] for k in peers})
     tools, paths = deepcopy(tools), deepcopy(paths)
     cache = Path(cache).resolve()
     cache.mkdir(mode=0o700, parents=True, exist_ok=True)
     observed = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    python_tag, packages = wheels(peers["polars"])
-    projects = repositories(peers, python_tag)
+    projects = repositories(peers)
     survey = {}
     for name, pinned in peers.items():
         repo = projects[name]
@@ -252,11 +205,7 @@ def prepare(tools, paths, cache):
                 and release["url"] == f'{pinned["source"]}/releases/tag/{tag}'
                 and release["tagCommit"] and re.fullmatch("[0-9a-f]{40}", release["tagCommit"]["oid"])
                 and release["publishedAt"] >= pinned["released_utc"], f"{name}: review release identity")
-        if name == "polars":
-            require(tag == python_tag, "Polars release does not match PyPI")
-            assets = packages
-        else:
-            assets = [github_asset(name, pinned, release)]
+        assets = [github_asset(name, pinned, release)]
         current = tools[name]
         changed = tag != pinned["tag"]
         if changed:
@@ -271,10 +220,6 @@ def prepare(tools, paths, cache):
                             readme_blob=repo["readme"]["oid"], url=current["url"], sha256=current["sha256"],
                             archive_sha256=current["archive_sha256"], previous_tag=pinned["tag"],
                             decision="upgrade" if changed else "retain")
-    for key, base in VARIANTS.items():
-        require({k: v for k, v in tools[key].items() if k != "queries"} ==
-                {k: v for k, v in peers[base].items() if k != "queries"}, f"{key}: unexpected alias identity")
-        tools[key] = dict(tools[base], queries=tools[key]["queries"])
-    check_programs({k: tools[k] for k in peers}, {k: paths[k] for k in peers})
-    return tools, paths, dict(observed_utc=observed, tools=survey, variants=VARIANTS.copy(),
+    check_programs(tools, {k: paths[k] for k in peers})
+    return tools, paths, dict(observed_utc=observed, tools=survey,
                               peer_digest=peer_digest(tools))

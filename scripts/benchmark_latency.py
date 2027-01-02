@@ -44,11 +44,11 @@ def directory_for(header):
     return f"benchmarks/latency-{observed}-{binary[:12]}"
 
 
-def schedule():
+def schedule(names=CLI):
     rng = random.Random(SEED)
     for mode, count in ROUNDS.items():
         for index in range(count + 1):
-            order = list(CLI)
+            order = list(names)
             rng.shuffle(order)
             for name in order:
                 yield mode, index, name
@@ -80,9 +80,14 @@ def validate(header, rows, comparison, directory=None):
     require(header["args"] == case["args"] and header["full_input_sha256"] == case["sha256"]
             and header["first_input_sha256"] == FIRST_INPUT and header["full_output_sha256"] == case["output"],
             "Wrong projection input or filter")
-    require(set(header["tools"]) == set(CLI), "Unexpected latency tools")
+    # The locked 2026 study used one more program. Check its original shuffle
+    # and observations, then compare only programs in the current cohort.
+    names = (*CLI, "zq") if directory == LEGACY else CLI
+    require(set(header["tools"]) == set(names), "Unexpected latency tools")
     for name, tool in header["tools"].items():
-        if directory == LEGACY and name == "jaq":
+        if directory == LEGACY and name not in CLI:
+            require(digest(tool["sha256"]), "Invalid historical build")
+        elif directory == LEGACY and name == "jaq":
             # The two surveys straddle a jaq release. Its separate receipt is
             # pinned by the manifest digest in the reviewed inventory.
             require(digest(tool["sha256"]) and tool["sha256"] != comparison["cli"][name]["sha256"]
@@ -98,7 +103,7 @@ def validate(header, rows, comparison, directory=None):
     expected = {"regular": (case["output"], len(expected_output())), "pause": (sha(b"0\n"), 2)}
     samples = {name: {"first": [], "full": []} for name in CLI}
     rows = iter(rows)
-    for mode, index, name in schedule():
+    for mode, index, name in schedule(names):
         row = next(rows, None)
         require(row is not None, "Incomplete latency observations")
         require(type(row["round"]) is int and (row["mode"], row["round"], row["tool"]) == (mode, index, name),
@@ -113,7 +118,7 @@ def validate(header, rows, comparison, directory=None):
         first, full = row["first_ms"], row["elapsed_ms"]
         require(all(type(value) in (float, int) and isfinite(value) and value > 0
                     for value in (first, full, row["cpu_ms"])) and first <= full, "Invalid latency timing")
-        if mode == "regular" and index:
+        if mode == "regular" and index and name in samples:
             samples[name]["first"].append(first)
             samples[name]["full"].append(full)
     end = object()

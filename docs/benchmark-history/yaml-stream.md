@@ -1,7 +1,5 @@
 # YAML document boundaries
 
-English | [简体中文](yaml-stream.zh-CN.md)
-
 [Benchmark history](../ai-benchmarks.md)
 
 ## Reading YAML before EOF

@@ -1,7 +1,5 @@
 # Trace scaling and joins
 
-English | [简体中文](traces-and-joins.zh-CN.md)
-
 [Benchmark history](../ai-benchmarks.md)
 
 ## Trace scaling

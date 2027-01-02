@@ -1209,7 +1209,7 @@ def check_stream(binding, declarations, test, clause, equation, proof, examples,
                     and "trace.7 Bool duplicate truth-score" in b for b in bridge),
             "expected a checked two-record instance on unchanged read and visit states")
     # These two independent lemmas are not dependencies of the EOF witness.
-    # Keep their statements checked even after refreshing the paper digests.
+    # Check the statements themselves even after refreshing the inventory.
     require("hidden-failure : (trace : Trace hidden-read hidden-visit tt tt (Err 37) tt tt) × "
             "trace.0 ≡ true ∷ [] × trace.1 ≡ visit-error false 37 × "
             "Replies truth-score (events partial (Ok true ∷ Ok false ∷ Ok true ∷ Err 53 ∷ [])) "

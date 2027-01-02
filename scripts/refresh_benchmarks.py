@@ -164,7 +164,7 @@ def render(approval):
     added = snapshot.install(OUT, plan["previous"], approval, rehearsal=plan["rehearsal"])
     (OUT / "added.json").write_bytes(encode(sorted(added)))
     (OUT / "diff.json").write_bytes(encode({name: sha(Path(name).read_bytes()) for name in check_changes()}))
-    print("Review the generated pages in both languages, then confirm the observation digest", approval)
+    print("Review the comparison and both README editions, then confirm the observation digest", approval)
 
 
 def check_changes():
@@ -173,11 +173,9 @@ def check_changes():
                               r"(?:previous/stable(?:-tools)?\.jsonl?|manifest\.json|samples\.jsonl|"
                               r"survey\.json|assessment\.json)", name) for name in allowed),
             "Unexpected archive paths")
-    allowed.update((snapshot.paper.INDEX, "scripts/benchmark-history.tsv", "scripts/benchmark-sections.json",
+    allowed.update(("scripts/benchmark-history.tsv", "scripts/benchmark-sections.json",
                     "scripts/stable-peers.sha256", "scripts/active-latency.txt"))
-    for pair in snapshot.PAIRS:
-        allowed.update(pair)
-        allowed.add(pair[0][:-3] + ".i18n.json")
+    allowed.update(snapshot.PAGES)
     allowed.update("docs/" + name for name in (*snapshot.INPUTS, snapshot.RUN_LOCK))
     tracked = git("diff", "--name-only", "HEAD").splitlines()
     new = git("ls-files", "--others", "--exclude-standard").splitlines()
@@ -193,7 +191,7 @@ def submit(state, approval):
     plan = read(PLAN)
     current(plan, OUT)
     require(git("rev-parse", "HEAD") == plan["base"] and approval == snapshot.sample_digest(OUT),
-            "Review the final samples and bilingual diff")
+            "Review the final samples and documentation diff")
     before, old_latency, _ = snapshot.previous(plan["previous"])
     folder, assessment = snapshot.verify(OUT, before, old_latency)
     require(not assessment["review"], "Resolve benchmark changes before publication")
@@ -211,8 +209,6 @@ def submit(state, approval):
     require({name: sha(Path(name).read_bytes()) for name in check_changes()} == read(OUT / "diff.json"),
             "Generated files changed during review")
     require(not git("ls-remote", "--heads", merge_queue.REMOTE, branch(tag)), "Refresh branch already exists")
-    for pair in snapshot.PAIRS:
-        subprocess.run([sys.executable, "scripts/check-readmes.py", "--refresh", *pair], check=True)
     subprocess.run(["./scripts/ci.sh", "check"], check=True)
     files = check_changes()
     require(files, "Empty refresh")
@@ -238,7 +234,7 @@ def open_pr(plan):
             f"## Evidence\n\n[Tool survey]({url}/{folder}/survey.json) · [Latency runs]({url}/{folder}/samples.jsonl) "
             f"· [Measurements and exclusions]({url}/benchmarks/stable.jsonl) · "
             f"[Regressions and previous evidence]({url}/{folder}/assessment.json)\n\n"
-            "## Checks\n\n- [x] Dialect, both translations and generated charts checked offline.\n"
+            "## Checks\n\n- [x] Dialect, README and guide translations and generated charts checked offline.\n"
             "- [x] Documentation and evidence only. No changelog entry required.\n"
             "Both checks and core must pass on this head before merging.")
     result = api("pulls", title=f"Refresh benchmark figures for {tag}", head=branch(tag), base="main", body=body)

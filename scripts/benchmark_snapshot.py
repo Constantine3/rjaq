@@ -9,15 +9,15 @@ import tempfile
 import benchmark_guard
 import benchmark_history
 import benchmark_latency
-import paper
 from benchmark_samples import encode, write
 from benchmark_sections import MAP
 from release_ci import git
-from stable_evidence import MANIFEST, RAW, RUN_LOCK, TOOLS, load_comparison, peer_digest, read_json, require, sha
+from stable_evidence import (CLI, MANIFEST, NATIVE, PRE_BETA_SHA, RAW, RUN_LOCK, TOOLS, load_comparison, peer_digest,
+                             read_comparison, read_json, require, schedule, sha)
 
 DOCS = Path("docs")
 REPORT = "docs/stable-comparison.md"
-PAIRS = (("README.md", "README.zh-CN.md"), (REPORT, "docs/stable-comparison.zh-CN.md"), paper.PAIRS)
+PAGES = ("README.md", "README.zh-CN.md", REPORT)
 INPUTS = (MANIFEST, RAW, TOOLS)
 LOCK = Path("scripts/stable-peers.sha256")
 
@@ -30,6 +30,31 @@ def baseline():
         if row.returncode == 0 and read_json(row.stdout)["channel"] == "stable":
             return git("rev-parse", ref)
     raise ValueError("No previous stable comparison on main. Review the initial baseline.")
+
+
+def prior_comparison(root, original):
+    """Compare retained observations from the last broad survey. Never republish a subset."""
+    manifest = original["stable.json"]
+    if sha(manifest) != PRE_BETA_SHA:
+        return load_comparison(root)
+    header = read_json(manifest)
+    raw, inventory = original["stable.jsonl"], original["stable-tools.json"]
+    tools = read_json(inventory)
+    require((root / DOCS / RUN_LOCK).read_text() == sha(manifest) + "\n"
+            and header["raw_sha256"] == sha(raw) and header["tools_sha256"] == sha(inventory)
+            and (root / LOCK).read_text() == peer_digest(tools) + "\n", "changed historical comparison")
+    # Restrict only the in-memory view and its temporary checkout. Keep the original
+    # files in the archive so the complete old schedule can still be reproduced.
+    peers = {name: tools[name] for name in CLI[1:] + NATIVE}
+    wanted = {(group, name) for group, _, _, _, names in schedule(peers) for name in names}
+    rows = (read_json(line) for line in raw.splitlines())
+    retained = [row for row in rows if (row["group"], row["tool"]) in wanted]
+    with tempfile.TemporaryDirectory() as tmp:
+        view = Path(tmp)
+        for name in ("Formula/rjaq.rb", "src/main.rt"):
+            write(view / name, (root / name).read_bytes())
+        write(view / LOCK, (peer_digest(peers) + "\n").encode())
+        return read_comparison(view, header, dict(peers, rjaq=header["rjaq"]), retained)
 
 
 def previous(revision):
@@ -55,7 +80,7 @@ def previous(revision):
         folder = DOCS / benchmark_latency.active_directory(root)
         for name in ("manifest.json", "samples.jsonl"):
             restore(folder / name)
-        data = load_comparison(root)
+        data = prior_comparison(root, original)
         return data, benchmark_latency.load_latency(data, root), original
 
 
@@ -169,8 +194,7 @@ def retire(tag, *, preflight=False):
     from stable_report import comparison_files
 
     outputs = dict(comparison_files(None))
-    manuscript = paper.outputs(None)
-    for path in [*generated, *outputs, *map(Path, manuscript)]:
+    for path in [*generated, *outputs]:
         if path in outputs and outputs[path] is None and not path.exists() and not path.is_symlink():
             continue
         require(not path.is_symlink() and
@@ -181,4 +205,3 @@ def retire(tag, *, preflight=False):
     for path in generated:
         path.unlink()
     comparison(None, write=True)
-    paper.apply_files(manuscript, write=True)

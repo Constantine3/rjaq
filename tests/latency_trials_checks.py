@@ -56,9 +56,19 @@ class Observation(unittest.TestCase):
         source = ROOT / "docs" / latency.LEGACY
         self.header = json.loads((source / "manifest.json").read_bytes())
         self.rows = [json.loads(line) for line in (source / "samples.jsonl").read_bytes().splitlines()]
+        self.historical = self.header, self.rows
+        self.header = dict(self.header, tools={k: self.header["tools"][k] for k in CLI})
+        indexed = {(r["mode"], r["round"], r["tool"]): r for r in self.rows}
+        self.rows = [indexed[k] for k in latency.schedule()]
         self.directory = latency.directory_for(self.header)
         self.comparison = dict(channel="stable", highlight="projection", date=self.header["date"],
                                cpu=self.header["cpu"], cpus=self.header["affinity"], cli=deepcopy(self.header["tools"]))
+
+    def test_release_schedule_matches_the_runbook(self):
+        trials = [name for mode, i, name in latency.schedule() if mode == "regular" and i]
+        self.assertEqual(set(trials), {"rjaq", "jq", "jaq", "gojq", "qj", "sjq"})
+        self.assertTrue(all(trials.count(name) == latency.RUNS for name in CLI))
+        self.assertIn(f"Keep the {len(trials)} trials", (ROOT / "docs/releasing.md").read_text())
 
     def test_exact_directory_and_programs_for_every_new_run(self):
         data = latency.validate(self.header, self.rows, self.comparison, self.directory)
@@ -76,7 +86,10 @@ class Observation(unittest.TestCase):
         self.comparison["cli"]["jaq"]["sha256"] = "a" * 64
         with self.assertRaisesRegex(ValueError, "differs from stable jaq"):
             latency.validate(self.header, self.rows, self.comparison, self.directory)
-        historical = latency.validate(self.header, self.rows, self.comparison, latency.LEGACY)
+        with self.assertRaisesRegex(ValueError, "Unexpected latency tools"):
+            latency.validate(*self.historical, self.comparison, self.directory)
+        historical = latency.validate(*self.historical, self.comparison, latency.LEGACY)
+        self.assertEqual(set(historical["samples"]), set(CLI))
         self.assertIn("jaq build", "\n".join(stable_report.overview(historical, "")))
 
     def test_switch_without_reimport_and_reject_bad_pointers(self):
@@ -135,7 +148,7 @@ class Observation(unittest.TestCase):
         rows = [json.loads(line) for line in (output / "samples.jsonl").read_bytes().splitlines()]
         self.assertEqual(rows, self.rows)
         result = latency.validate(receipt, rows, self.comparison, latency.directory_for(receipt))
-        self.assertEqual(sum(len(row["first"]) for row in result["samples"].values()), 700)
+        self.assertEqual(sum(len(row["first"]) for row in result["samples"].values()), 100 * len(CLI))
         with self.assertRaisesRegex(ValueError, "already exists"):
             trials.collect(header, tools, paths, output, self.header["base"])
         header["channel"] = "candidate"

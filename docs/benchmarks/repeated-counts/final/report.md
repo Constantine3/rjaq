@@ -1,7 +1,5 @@
 # Counting repeated keys under a grouping budget
 
-English | [简体中文](report.zh-CN.md)
-
 2026-12-28 · Linux x86-64 · 8 physical cores · AMD EPYC 9K65 192-Core Processor
 
 For a direct `map(length)` the first grouping can retain one count per key. This follows the local aggregation idea in [DuckDB](https://duckdb.org/2024/03/29/external-aggregation). rjaq keeps its own key comparison, ordering and spill format. If the index fills or a key cannot be indexed, the existing sort and merge finish the count.

@@ -50,11 +50,7 @@ See the [installation guide](docs/guide.md) for verification, Homebrew trust pro
 
 ## Benchmarks
 
-Extracting `.usage.total_tokens` from 40,000 JSONL records, stable rjaq returned the first complete line in a median of **0.73 ms** (P95 **0.79 ms** over 100 runs).
-
-![Median and P95 times to first result and completion for seven CLI tools](docs/benchmark-latency.svg)
-
-2026-12-31 · Linux x86-64 · AMD EPYC · 8 logical CPUs · File input, piped output, default buffering. [Full comparison, commands and samples](docs/stable-comparison.md)
+[Compare the tools](docs/stable-comparison.md) or browse the [earlier runs and raw samples](docs/ai-benchmarks.md#stable-releases).
 
 ## Agent workflows
 
@@ -131,6 +127,6 @@ The default build checks proofs for memory safety, bounds, arithmetic and functi
 See the [development guide](docs/development.md#formal-verification-with-rattle) for the scope of these checks and the
 [jq and jaq compatibility guide](docs/compatibility.md) for differences that may affect your filters.
 
-[Working paper](paper/paper.md) · [Roadmap](docs/roadmap.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Report an issue](https://github.com/Constantine3/rjaq/issues/new/choose) · [Report a security issue privately](SECURITY.md)
+[Roadmap](docs/roadmap.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Report an issue](https://github.com/Constantine3/rjaq/issues/new/choose) · [Report a security issue privately](SECURITY.md)
 
 [MIT license](LICENSE) · [Third-party license notices](THIRD_PARTY_NOTICES.md)

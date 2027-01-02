@@ -1,7 +1,5 @@
 # Grouping, spill and limits
 
-English | [简体中文](grouping-and-spill.zh-CN.md)
-
 [Benchmark history](../ai-benchmarks.md)
 
 ## Nested groups and output

@@ -1,7 +1,5 @@
 # Ordered JSONL output and the first error
 
-English | [简体中文](jsonl_order.zh-CN.md)
-
 Run from the repository root on Linux with local executables. The first
 argument is the serial reference. The baseline check requires the published
 0.17.0 Linux x86-64 asset and verifies its SHA-256 before execution.
@@ -74,8 +72,8 @@ that produce no output.
 [Evidence](jsonl_order.json) records the inputs' digests, builds, release
 URLs and exact observations. Each `case/source/mode` row follows `columns`.
 Each number indexes a zero-based `[returncode, stdout, stderr]` result.
-A negative return code denotes a signal. A null cell is outside the native
-comparison below. To replay one column with its pinned binary, run
+A negative return code denotes a signal. A null cell is outside the historical
+comparison. Replay is limited to jq, jaq, gojq, qj and sjq with their pinned binaries.
 
 ```sh
 python3 tests/jsonl_order_peers.py jq "$jq"

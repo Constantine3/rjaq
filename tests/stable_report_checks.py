@@ -86,23 +86,12 @@ class DisplayChecks(unittest.TestCase):
         group["transport"] = "file"
         self.assertEqual(stable_report.survey(self.data, True), [])
 
-    def test_exclusion_notes_follow_the_survey(self):
-        rows = [dict(tool=tool, status="excluded") for tool in ("jj", "jql", "dasel", "jp", "jg")]
-        data = dict(groups=[dict(id=key + "-native", workload=key, rows=rows)
-                            for key in ("swe-messages", "swe-outcomes", "bfcl-turns")])
-        for zh in (False, True):
-            text, = stable_report.survey(data, zh)
-            self.assertIn("dasel", text)
-            self.assertIn("jg", text)
-        rows[0]["status"] = "verified"
-        self.assertEqual(stable_report.survey(data, True), [])
-
     def test_bilingual_entry_points(self):
-        for folder in ("scripts", "docs", "src", "tests", "proofs", "specs", "Formula", "examples", ".github", "paper"):
+        for folder in ("scripts", "docs", "src", "tests", "proofs", "specs", "Formula", "examples", ".github"):
             shutil.copytree(ROOT / folder, folder, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
-        for path in [*ROOT.glob("*.md"), *ROOT.glob("*.i18n.json"), ROOT / "LICENSE", ROOT / "BUILD.bazel"]:
+        for path in [*ROOT.glob("*.md"), ROOT / "LICENSE", ROOT / "BUILD.bazel"]:
             shutil.copy(path, ".")
-        # This integration case uses the checkout's current links and review records.
+        # This integration case uses the checkout's current links.
         self.data = fixture(benchmark_latency.active_directory())
         latency = benchmark_latency.load_latency(self.data)
         timings = latency["samples"]["rjaq"]["first"]
@@ -116,17 +105,15 @@ class DisplayChecks(unittest.TestCase):
         with patch("stable_evidence.load_comparison", return_value=self.data), redirect_stdout(StringIO()):
             runpy.run_path("scripts/benchmark_charts.py", run_name="__main__")
             check = runpy.run_path("scripts/check-readmes.py")["main"]
-            # This temporary fixture has its own synthetic stable highlight.
-            self.assertEqual(check([page.name for page in self.homes]), 0)
-            self.assertEqual(check(["docs/stable-comparison.md", "docs/stable-comparison.zh-CN.md"]), 0)
+            self.assertFalse(Path("docs/stable-comparison.zh-CN.md").exists())
             self.assertEqual(check(), 0)
         pictures = list(Path("docs").glob("stable-*-benchmarks*.svg"))
-        self.assertEqual(len(pictures), 2 * len(self.data["groups"]))
+        self.assertEqual(len(pictures), len(self.data["groups"]))
         for page in self.homes:
             self.assertIn(f"**{reading:.2f} ms**", page.read_text())
             self.assertIn(f"P95{' 为' if 'zh-CN' in page.name else ''} **{p95:.2f} ms**", page.read_text())
             self.assertNotIn("21.25 MiB", page.read_text())
-        for suffix in ("", ".zh-CN"):
+        for suffix in ("",):
             report = Path(f"docs/stable-comparison{suffix}.md").read_text()
             self.assertIn("| fast | 15.75 | 6.75 |", report)
             self.assertIn("| error | — | — |", report)
@@ -150,7 +137,7 @@ class DisplayChecks(unittest.TestCase):
             self.assertIn(f"]({svg.name})", report)
             self.assertNotRegex(self.homes[bool(suffix)].read_text(), r"stable-[^\s)]*-benchmarks[^\s)]*\.svg")
         svg.write_text("out of date")
-        with self.assertRaisesRegex(ValueError, "Regenerate .*zh-CN.svg"):
+        with self.assertRaisesRegex(ValueError, "Regenerate .*benchmarks.svg"):
             stable_report.comparison(self.data)
 
     def test_localized_placements_and_stale_files(self):
@@ -162,7 +149,10 @@ class DisplayChecks(unittest.TestCase):
             first = Path(f"docs/benchmark-latency{suffix}.svg")
             second = Path(f"docs/benchmark-workloads{suffix}.svg")
             self.assertNotIn(second.name, page.read_text())
-            for doc, url in ((page, str(first)), (report, first.name), (report, second.name)):
+            positions = [(page, str(first))]
+            if not suffix:
+                positions.extend([(report, first.name), (report, second.name)])
+            for doc, url in positions:
                 source = doc.read_text()
                 embed, = [line for line in source.splitlines() if f"]({url})" in line]
                 other = url.replace(".zh-CN.svg", ".svg") if suffix else url.replace(".svg", ".zh-CN.svg")
@@ -175,7 +165,7 @@ class DisplayChecks(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "Regenerate"):
                         stable_report.comparison(self.data)
                 doc.write_text(source)
-            for image in (first, second, Path(f"docs/readme-peak-rss{suffix}.svg")):
+            for image in [first, Path(f"docs/readme-peak-rss{suffix}.svg")] + ([] if suffix else [second]):
                 original = image.read_bytes()
                 image.unlink()
                 with self.assertRaisesRegex(ValueError, "Regenerate docs/"):
@@ -193,14 +183,17 @@ class DisplayChecks(unittest.TestCase):
             first = ElementTree.parse(f"docs/benchmark-latency{suffix}.svg")
             dots = first.findall(".//{*}circle")
             for radius in ("2.25", "2.6"):
-                self.assertEqual(sum(dot.get("r") == radius for dot in dots), 700)
+                self.assertEqual(sum(dot.get("r") == radius for dot in dots), 100 * len(CLI))
             labels = [node.text for node in first.findall(".//{*}text")]
             for value in ("0.73", "0.79", "57.18", "61.52", "5.14", "5.45"):
                 self.assertIn(value, labels)
             self.assertEqual([s for s in labels if s in ("P50", "P95")], ["P50", "P95"] * 2)
             self.assertNotIn("12.14", labels)
             self.assertNotRegex(" ".join(first.getroot().itertext()), r"(?i)\brun\s+\d+|第\s*\d+\s*次")
-            matrix = ElementTree.parse(f"docs/benchmark-workloads{suffix}.svg")
+            if suffix:
+                self.assertFalse(Path("docs/benchmark-workloads.zh-CN.svg").exists())
+                continue
+            matrix = ElementTree.parse("docs/benchmark-workloads.svg")
             headings = [n.text for n in matrix.findall("{*}text")
                         if n.text.startswith(("Median ", "整批耗时", "峰值常驻内存"))]
             self.assertEqual(len(headings), 2)
@@ -294,7 +287,7 @@ class DisplayChecks(unittest.TestCase):
         self.assertNotIn("18.00", [label.text for label in chart.findall(".//{*}text")])
         for radius, left, right in (("2.25", 103, 600), ("2.6", 749, 1066)):
             xs = [float(dot.get("cx")) for dot in dots if dot.get("r") == radius]
-            self.assertEqual(len(xs), 700)
+            self.assertEqual(len(xs), 100 * len(CLI))
             self.assertAlmostEqual(max(xs), left + (right - left) * log(18 / 0.18) / log(19.8 / 0.18), places=3)
         latency = benchmark_latency.load_latency(self.data)
         # A single tool can win both metrics. The boundary must follow it.
@@ -320,13 +313,8 @@ class DisplayChecks(unittest.TestCase):
         self.assertEqual(locate(100), 113)
         self.assertEqual(locate(10000), 226)
         self.assertEqual(stable_report.axis([dict(ranges={"ms": (1, 1)})], "ms")[1](1), 0)
-        tools = ["rjaq", "duckdb", "duckdb-eight", "duckdb-single", "polars"]
-        names = [r["tool"] for r in stable_report.ordered(dict(tool=k) for k in tools)]
-        self.assertEqual(names, ["rjaq", "duckdb-single", "duckdb", "duckdb-eight", "polars"])
         self.assertEqual(stable_report.display_name("duckdb", True), "DuckDB 2 线程")
-        self.assertEqual(stable_report.display_name("duckdb-eight", False), "DuckDB 8 threads")
-        for zh in (False, True):
-            self.assertEqual(stable_report.display_name("super", zh), "SuperDB")
+        self.assertEqual(stable_report.display_name("duckdb", False), "DuckDB 2 threads")
 
     def test_no_stable_highlight(self):
         stable_report.comparison(None, write=True)
@@ -346,7 +334,7 @@ class DisplayChecks(unittest.TestCase):
         for path in self.homes:
             self.assertNotIn("benchmark-latency", path.read_text())
         self.assertNotIn("0.73 ms", self.homes[0].read_text())
-        self.assertIn("候选版", Path("docs/stable-comparison.zh-CN.md").read_text())
+        self.assertFalse(Path("docs/stable-comparison.zh-CN.md").exists())
         self.data["highlight"] = "projection"
         with self.assertRaisesRegex(ValueError, "verified stable"):
             stable_report.comparison(self.data)

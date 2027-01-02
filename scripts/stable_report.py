@@ -32,24 +32,7 @@ def display_name(tool, zh):
         count = DUCKDB_THREADS[tool]
         unit = "线程" if zh else "thread" if count == 1 else "threads"
         return f"DuckDB {count} {unit}"
-    if tool == "super":
-        return "SuperDB"
-    if tool == "tq-raised":
-        return "tq (128 MiB)"
     return tool
-
-
-def ordered(rows):
-    """Keep the measurement order except for placing thread settings side by side."""
-    rows = list(rows)
-    variants = sorted((row for row in rows if row["tool"] in DUCKDB_THREADS),
-                      key=lambda row: DUCKDB_THREADS[row["tool"]])
-    for row in rows:
-        if row["tool"] in DUCKDB_THREADS:
-            yield from variants
-            variants = []
-        else:
-            yield row
 
 
 def axis(rows, key):
@@ -71,7 +54,7 @@ def axis(rows, key):
 
 def render_chart(data, group, zh):
     """The table keeps outcomes for every tool. Plot only verified distributions."""
-    rows = [row for row in ordered(group["rows"]) if row["status"] == "verified"]
+    rows = [row for row in group["rows"] if row["status"] == "verified"]
     skipped = len(group["rows"]) - len(rows)
     labels = [wrap(display_name(row["tool"], zh), 18) for row in rows]
     heights = [max(44, 25 * len(label) + 14) for label in labels]
@@ -153,9 +136,6 @@ def chart_path(group, suffix):
 def survey(data, zh):
     """Describe the selected commands. Keep each measurement tied to its own verified group."""
     groups = {g["id"]: g for g in data["groups"]}
-    tools = {r["tool"] for g in groups.values() for r in g["rows"]}
-    excluded = {(g["workload"], r["tool"]) for g in groups.values() for r in g["rows"]
-                if r["status"] == "excluded"}
     parts = []
     if "swe-outcomes" in groups:
         group = groups["swe-outcomes"]
@@ -167,31 +147,6 @@ def survey(data, zh):
                          f"Grouping SWE-smith attempts by model with the same filter and redirected input took "
                          f"a median of {ms['qj']:.2f} ms with qj and {ms['rjaq']:.2f} ms with rjaq. "
                          "The filename group has its own rjaq baseline.")
-    if {"yq", "qq", "polars", "duckdb", "qsv", "dsq"} <= tools:
-        parts.append("分组时，yq 先提取 `model` 和 `resolved`。qq 用 JSON 模式一次读入全部记录，"
-                     "避开 JSONL 模式的长行限制。DuckDB 和 Polars 直接读取文件，计时包括查询和输出。"
-                     "qsv 和 dsq 按各自的输出格式单独核验字节和顺序。" if zh else
-                     "For grouping, yq projects `model` and `resolved` first. "
-                     "qq slurps JSON to avoid the JSONL reader’s line limit. "
-                     "DuckDB and Polars read files directly. Timings include the query and serialization. "
-                     "We check qsv and dsq bytes and order against each tool’s native output format.")
-    if all((task, tool) in excluded for task in ("swe-messages", "bfcl-turns")
-           for tool in ("dasel", "jp", "jql", "jj")) and ("swe-outcomes", "jg") in excluded:
-        parts.append("统计总数时，dasel 和 jp 的命令要先把多条记录转成一个数组，转换后的结果未纳入对比。"
-                     "jql 返回各行的索引，jj 返回各行的长度。按模型分组时，jg 提取了分组所需的字段。"
-                     "这三项都还需要另行汇总。" if zh else
-                     "For the two totals, dasel and jp required conversion to a single array. "
-                     "We excluded the converted runs. jql returned indices and jj returned lengths per record. "
-                     "For the model breakdown, jg extracted the grouping fields. "
-                     "Each of the last three commands still needed a separate aggregation.")
-    if {"logq", "sq", "jdx"} <= tools and {("bfcl-turns", "sq"), ("projection", "jdx")} <= excluded:
-        parts.append("logq 直接读文件。sq 从标准输入读 JSONL 时会丢弃数组，因而无法统计消息数和对话轮数。"
-                     "jdx 只测长记录，整数用 YAML 标量输出以保留行尾换行符。"
-                     "对照小样中，jdx 的通配符返回整个数组，无法逐条提取所需的值。" if zh else
-                     "logq reads files directly. The sq JSONL reader drops arrays from redirected input, "
-                     "so we excluded message and turn counts. We ran jdx only on the wide record, "
-                     "using YAML scalar output for the integer and its final newline. "
-                     "Its wildcard returned the whole array in our JSONL probe.")
     return parts
 
 
@@ -214,22 +169,21 @@ def reproduce(zh):
         "## 复现本次对比" if zh else "## Reproduce this comparison",
         ("每轮按固定种子打乱顺序。耗时包括启动进程，峰值常驻内存由 GNU time 记录。输入转换在计时前完成。"
          "每次限 120 秒和 4 GiB 常驻内存。记录失败、超限和输出差异，均不参与排名。"
-         "DuckDB 用相同的 SQL 分别设置 1、2、8 个线程，内存参数为 2 GB。"
+         "DuckDB 使用 2 个线程和 2 GB 内存参数。"
          "原生输出格式单独核验，单核对照只给命令行组分配 1 个逻辑 CPU。" if zh else
          "A fixed seed shuffles each round. Time includes process startup. GNU time records peak RSS. "
          "Inputs are converted before timing. Each run has a 120 second and 4 GiB RSS limit. "
          "Failures, limit violations and mismatches stay visible and unranked. "
-         "DuckDB runs the same SQL with 1, 2 and 8 threads and a 2 GB memory setting. "
+         "DuckDB runs SQL with 2 threads and a 2 GB memory setting. "
          "Native framing is checked separately. The single-core CLI control uses 1 logical CPU."),
         ("先核对发布页、标签指向的提交和下载文件摘要，候选版则核对源提交和本地构建。"
          "离线检查只能核对所记录的证据。按工具清单准备私有的 `paths.json`，"
          "为每个工具填入 `program` 和 `files` 中各项的绝对路径，例如 `{\"jq\":{\"program\":\"/opt/bin/jq\"}}`。"
-         "包含 `rjaq`，省略复用程序的 `duckdb-single`、`duckdb-eight`、`tq-raised`。" if zh else
+         "同时填写 `rjaq`。" if zh else
          "Check the release page, the commit behind the tag and the downloaded digests, or the source commit and "
          "local build for a candidate. Offline checks can only validate the recorded evidence. In a private "
          "`paths.json`, map each tool to absolute paths for `program` and each key in its `files`, "
-         "for example `{\"jq\":{\"program\":\"/opt/bin/jq\"}}`. Include `rjaq`. Omit the aliases "
-         "`duckdb-single`, `duckdb-eight` and `tq-raised`."),
+         "for example `{\"jq\":{\"program\":\"/opt/bin/jq\"}}`. Include `rjaq`."),
         ("在上述 Linux 环境中使用带 `hashlib.file_digest` 的 Python、DuckDB 的 Python 包、jq、"
          "curl、GNU time 和 util-linux。以下命令会下载固定输入，并复用本次记录的 CPU 编号。"
          "若本机拓扑不同，请调整 `cpus`，选取 8 个不同的物理核。指定尚不存在的输出目录。逐次核对 `wall_ns`、`peak_kib`、退出码和输出摘要。" if zh else
@@ -240,12 +194,12 @@ def reproduce(zh):
         f"```sh\n{command}\n```",
         ("分组的输出键依次为 `model`、`attempts`、`solved`。仅键序不同也算字节不符。"
          "要检查 gojq 的键序，可将 rjaq 的分组结果传给 `jq -cS .`，再将其摘要与 gojq 的实际摘要比较。"
-         "下列命令逐项显示预期摘要、各轮退出码和实际摘要，首轮为预热。zq 的退出码也在其中。" if zh else
+         "下列命令逐项显示预期摘要、各轮退出码和实际摘要，首轮为预热。" if zh else
          "Grouping expects keys in the order `model`, `attempts`, `solved`. "
          "Even a change in key order counts as a byte mismatch. "
          "To check gojq key order, pipe the rjaq grouping result through `jq -cS .` and compare "
          "its digest with gojq’s. The command below shows each expected digest, exit code and "
-         "output digest, including all zq exits. The first run is the warm-up."),
+         "output digest. The first run is the warm-up."),
         "```sh\njq -c 'select(.group == \"swe-outcomes\") | "
         "[.tool, .expected_sha256, [.samples[] | [.exit, .stdout]]]' docs/benchmarks/stable.jsonl\n```",
     ]
@@ -257,8 +211,8 @@ def figure_path(name, suffix):
 
 def latency_embed(suffix, *, homepage=False):
     path = figure_path("latency", suffix)
-    alt = ("七种命令行工具首条响应和整批耗时的中位数与 P95" if suffix else
-           "Median and P95 times to first result and completion for seven CLI tools")
+    alt = ("六种命令行工具首条响应和整批耗时的中位数与 P95" if suffix else
+           "Median and P95 times to first result and completion for six CLI tools")
     return f"![{alt}]({path if homepage else path.name})"
 
 
@@ -311,9 +265,7 @@ def overview(latency, suffix):
 
 def report(data, suffix, latency):
     zh = bool(suffix)
-    parts = ["# 性能对比" if zh else "# Benchmark comparison",
-             "[English](stable-comparison.md) | 简体中文" if zh else
-             "English | [简体中文](stable-comparison.zh-CN.md)"]
+    parts = ["# Benchmark comparison"]
     if latency:
         parts.extend(overview(latency, suffix))
     if not data:
@@ -368,7 +320,7 @@ def report(data, suffix, latency):
                     parts.append(f"[{label}]({memory_path(suffix).name})")
                 table = ["| 工具 | 耗时（ms） | 峰值常驻内存（MiB） | 结果 |" if zh else
                          "| Tool | Wall time (ms) | Peak RSS (MiB) | Outcome |", "|---|---:|---:|---|"]
-                for row in ordered(group["rows"]):
+                for row in group["rows"]:
                     detail = row["detail"][zh]
                     if row["status"] == "verified":
                         times = f'{row["ms"]:.2f} | {row["mib"]:.2f}'
@@ -381,10 +333,7 @@ def report(data, suffix, latency):
     if not latency:
         previous = latency_links(zh, benchmark_latency.active_directory())
         parts.append(("历史延迟实验 · " if zh else "Previous latency study · ") + previous)
-    parts.extend(["## 历史数据" if zh else "## Archive",
-                  "[历史对比](ai-benchmarks.zh-CN.md#历史稳定版) · "
-                  "[原始样本](ai-benchmarks.zh-CN.md#测量记录) · "
-                  "[复现方法](ai-benchmarks.zh-CN.md#复现对比)" if zh else
+    parts.extend(["## Archive",
                   "[Historical comparison](ai-benchmarks.md#stable-releases) · "
                   "[Raw samples](ai-benchmarks.md#measurement-log) · "
                   "[Reproduction steps](ai-benchmarks.md#reproduce-the-comparison)"])
@@ -453,9 +402,9 @@ def grouping_chart(data, zh):
 
 
 def highlight(data, suffix, latency):
-    target = f"docs/stable-comparison{suffix}.md"
+    target = "docs/stable-comparison.md"
     if not latency:
-        return (f"[查看性能对比]({target})或查阅[历史测试和原始样本](docs/ai-benchmarks.zh-CN.md#历史稳定版)。"
+        return (f"[查看性能对比]({target})或查阅[历史测试和原始样本](docs/ai-benchmarks.md#stable-releases)。"
                 if suffix else f"[Compare the tools]({target}) or browse the [earlier runs and raw samples]"
                 "(docs/ai-benchmarks.md#stable-releases).")
     count = f'{WORKLOADS["projection"]["records"]:,}'
@@ -557,16 +506,23 @@ def comparison_files(data):
     latency = benchmark_latency.load_latency(data) if stable else None
     for suffix in ("", ".zh-CN"):
         yield from home(data, suffix, latency).items()
-        matrix = figure_path("workloads", suffix)
         memory = memory_path(suffix)
         if stable:
-            for path, renderer in ((matrix, workloads_chart), (memory, grouping_chart)):
+            for path, renderer in ((memory, grouping_chart),):
                 svg = renderer(data, bool(suffix))
                 check_svg(path, svg)
                 yield path, svg
         else:
-            yield matrix, None
             yield memory, None
+        if suffix:
+            continue
+        matrix = figure_path("workloads", suffix)
+        if stable:
+            svg = workloads_chart(data, False)
+            check_svg(matrix, svg)
+            yield matrix, svg
+        else:
+            yield matrix, None
         page = Path(f"docs/stable-comparison{suffix}.md")
         body = report(data, suffix, latency)
         versionless(page, LINK.sub(r"\2", body))

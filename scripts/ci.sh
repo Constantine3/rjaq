@@ -16,7 +16,6 @@ case ${1:-} in
         python3 scripts/doc_lengths.py
         python3 scripts/contract_coverage.py --check
         python3 scripts/semantic_coverage.py --check
-        python3 scripts/paper.py --check
         exit 0
         ;;
     core|verify|bench) ;;
@@ -153,10 +152,6 @@ if [[ $1 == core ]]; then
     core_stage 'Semantic rules and CLI replay'
     semantic_report=$(python3 scripts/semantic_coverage.py --core "$program")
     printf '%s\n' "$semantic_report"
-    if [[ ${RJAQ_CI_UPSTREAM:-0} == 1 ]]; then
-        core_stage 'Reproducible paper PDFs'
-        python3 scripts/paper_pdf.py
-    fi
     core_complete=1
     exit 0
 fi

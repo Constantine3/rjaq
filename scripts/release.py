@@ -23,7 +23,6 @@ import group_response
 import stream_scale
 import upgrade
 from upstream import inventory
-from release_ci import check_paper_archive, paper_manifest
 
 FORMULA = Path("Formula/rjaq.rb")
 RELEASE_TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
@@ -57,7 +56,7 @@ UPGRADE_CASES = (
     "untagged", "stats-then-error", "unsupported_group_plan", "group_limit_exceeded",
     "group_budget_exceeded", "spill_disabled", "spill_io_error", "invalid_filter", "explain",
 )
-REPORTS = ("build.txt", "native.txt", "differential.txt", "upstream.jsonl", "upgrade.json", "papers.json",
+REPORTS = ("build.txt", "native.txt", "differential.txt", "upstream.jsonl", "upgrade.json",
            "performance/build.txt", "performance/stream.txt", "performance/response.txt",
            *MEASUREMENT_REPORTS)
 TAP = "constantine3/rjaq/rjaq"
@@ -509,10 +508,6 @@ def check_reports(files, revision, toolchain, compiler_digest, tag):
     check_stream(files["performance/stream.txt"])
     check_response(files["performance/response.txt"])
     check_upgrade(files["upgrade.json"], revision, tag, digest)
-    papers = json.loads(files["papers.json"], object_pairs_hook=unique_fields)
-    require(isinstance(papers, dict) and
-            files["papers.json"] == paper_manifest(tag, source_tree(revision), papers.get("papers")),
-            "papers.json tag or tree mismatch")
     check_upstream(files["upstream.jsonl"], digest)
     for name in MEASUREMENT_REPORTS:
         check_measurements(name, files[name], lines[2])
@@ -529,7 +524,7 @@ def license_files(revision, toolchain):
     # Neither working tree edits nor symlinks are a source of release data.
     files = {}
     for repo, ref, prefix, required in (
-        (ROOT, revision, "licenses/", ("LICENSE", "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.zh-CN.md",
+        (ROOT, revision, "licenses/", ("LICENSE", "THIRD_PARTY_NOTICES.md",
                                       "docs/licenses/jaq-MIT.txt")),
         (ROOT / ".rattle", toolchain, "licenses/rattle/", ("LICENSE", "NOTICE", "rattle/LICENSE", "rattle/NOTICE")),
     ):
@@ -686,14 +681,6 @@ def check_installed(stages, tag, digest, previous, old_digest):
                     f"release.json installed stage {name} {field} mismatch")
 
 
-def build_papers(stage, tag, tree, *, check=False):
-    from paper_pdf import build
-
-    papers = build(stage, tag, tree, check=check, offline=check)
-    check_paper_archive(stage / ARCHIVE, tag, tree, papers)
-    return papers
-
-
 def check_release(stage, revision, tag):
     # A merge commit may have a different ID but must contain the exact tree tested.
     receipt = load_receipt(stage / "release.json")
@@ -707,8 +694,6 @@ def check_release(stage, revision, tag):
     require(receipt.get("upgraded_from") == previous,
             f"release.json upgraded_from mismatch, expected {previous}")
     check_installed(receipt.get("installed"), tag, digest, previous, prior["sha256"])
-    require(receipt.get("papers") == build_papers(stage, tag, receipt["tree"], check=True),
-            "release.json paper digests differ from the rebuilt PDFs")
 
 
 def installed_probe(prefix, stage, tag, digest):
@@ -830,11 +815,6 @@ def verify(reports, revision, tag, previous_binary=None):
     for job in ("verify", "bench"):
         subprocess.run(["./scripts/ci.sh", job], env=env, check=True)
     compare_upgrade(reports, revision, tag, baseline, previous_binary)
-    from paper_pdf import build
-
-    tree = source_tree(revision)
-    papers = build(reports, tag, tree)
-    (reports / "papers.json").write_bytes(paper_manifest(tag, tree, papers))
     require(output("git", "rev-parse", "HEAD") == revision and not output("git", "status", "--porcelain"),
             "checkout changed during verification")
     _, toolchain, compiler_digest = toolchain_info()
@@ -867,12 +847,11 @@ def dry_run(args, stage, revision):
         check_assets(stage, args.tag)
         stages = installed_checks(work, args.brew_template, revision, (args.tag, stage / ASSET), (previous, old))
         tree = output("git", "rev-parse", "HEAD^{tree}")
-        papers = build_papers(stage, args.tag, tree)
         require(output("git", "rev-parse", "HEAD") == revision, "HEAD changed during dry run")
         require(not output("git", "status", "--porcelain"), "worktree changed during dry run")
         require(sha(rattle / "rattle/build/rattle") == compiler_digest, "compiler changed during dry run")
         require(sha(archive) == report_digest, "verification archive changed during dry run")
-        record = dict(tag=args.tag, source=revision, tree=tree, papers=papers,
+        record = dict(tag=args.tag, source=revision, tree=tree,
                       rattle=toolchain, compiler_sha256=compiler_digest, sha256=digest,
                       verification_sha256=report_digest, upgraded_from=previous, installed=stages)
         receipt.write_text(json.dumps(record, indent=2) + "\n")

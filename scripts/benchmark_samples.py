@@ -42,9 +42,6 @@ def sample(state, output, identity, revision, peers, programs, survey, cpus):
     paths = {k: {key: Path(p).resolve(strict=True) for key, p in row.items()}
              for k, row in programs.items() if k != "rjaq"}
     paths["rjaq"] = {"program": (output / ASSET).resolve(strict=True)}
-    for name, base in (("tq-raised", "tq"), ("duckdb-single", "duckdb"), ("duckdb-eight", "duckdb")):
-        if name in tools:
-            paths[name] = paths[base]
     affinity = os.sched_getaffinity(0)
     try:
         require(set(cpus) <= affinity, "Comparison CPUs not available")

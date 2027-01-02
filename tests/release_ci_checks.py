@@ -198,7 +198,7 @@ class Evidence(unittest.TestCase):
             driver = Path(__file__)
             manifest = root / "manifest.json"
             programs = dict(rjaq=dict(binary_sha256=DIGEST), before=dict(binary_sha256=PRIOR))
-            peers = {name: dict(binary_sha256=PRIOR) for name in (*PINS, "polars")}
+            peers = {name: dict(binary_sha256=PRIOR) for name in PINS}
             data = dict(programs={**programs, **peers}, driver_sha256=fake.sha(driver),
                         repeat=5, warmup=1, reports={}, suites={},
                         limits=dict(pair_seconds=120, comparison_seconds=120))
@@ -334,7 +334,7 @@ class Evidence(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "paired"):
                     verify()
                 archive(suite, required)
-            archive("defaults", cases["defaults"], omit=("prompt8.direct", "polars"))
+            archive("defaults", cases["defaults"], omit=("prompt8.direct", "duckdb"))
             with self.assertRaisesRegex(ValueError, "verified tool"):
                 verify()
             for suite, tools in (("defaults", peers), ("public", CLI)):
@@ -404,26 +404,8 @@ class Evidence(unittest.TestCase):
         with self.assertRaises(ValueError):
             ci.published(valid, TAG, PRIOR)
 
-    def test_current_and_historical_papers(self):
-        legacy = SimpleNamespace()
-        stage = Path("out/stage")
-        self.assertEqual(ci.paper_receipt(legacy, stage, TAG, BASE, {"assets": []}), {})
-        hashes = dict(zip(ci.PAPERS, (DIGEST, PRIOR), strict=True))
-        current = SimpleNamespace(build_papers=Mock(return_value=hashes), sha=lambda path: hashes[path.name])
-        assets = [dict(name=name, digest="sha256:" + digest) for name, digest in hashes.items()]
-        for published in (None, dict(assets=assets)):
-            record = ci.paper_receipt(current, stage, TAG, BASE, published)
-            self.assertEqual(record, {"papers": hashes})
-            current.build_papers.assert_called_with(stage, TAG, BASE, check=True)
-        with self.assertRaisesRegex(ValueError, "published paper differs"):
-            ci.paper_receipt(current, stage, TAG, BASE, dict(assets=assets[:-1]))
-        current.build_papers.return_value = {ci.PAPERS[0]: DIGEST}
-        with self.assertRaisesRegex(ValueError, "wrong release papers"):
-            ci.paper_receipt(current, stage, TAG, BASE, None)
-        current.build_papers.return_value = dict.fromkeys(ci.PAPERS, DIGEST)
-        with self.assertRaisesRegex(ValueError, "wrong release papers"):
-            ci.paper_receipt(current, stage, TAG, BASE, None)
-
+    def test_rehearsal_stages_only_release_files(self):
+        self.assertEqual(ci.ARTIFACTS, (ci.ASSET, "SHA256SUMS", "verification.zip", "release.json"))
     def test_receipt(self):
         release = SimpleNamespace(agent_cli=lambda tag: tag != "v0.16.0",
                                   release_inventory=lambda tag, candidate: ["--help"] if candidate else None,
@@ -437,8 +419,7 @@ class Evidence(unittest.TestCase):
         self.assertEqual([s["sha256"] for s in stages], [DIGEST, DIGEST, PRIOR, DIGEST])
         self.assertTrue(all("discovery" in row["cases"] for row in stages))
         valid = dict(tag=TAG, source=SHA, tree=BASE, rattle=HEAD, compiler_sha256=PRIOR, sha256=DIGEST,
-                     verification_sha256="f" * 64, upgraded_from=OLD, installed=stages,
-                     papers=dict(zip(ci.PAPERS, (DIGEST, PRIOR), strict=True)))
+                     verification_sha256="f" * 64, upgraded_from=OLD, installed=stages)
         ci.check_receipt(json.dumps(valid), valid)
         for key in valid:
             with self.subTest(key=key), self.assertRaises(ValueError):

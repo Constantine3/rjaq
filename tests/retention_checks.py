@@ -99,7 +99,7 @@ class History(unittest.TestCase):
         self.assertIn("assert_eq", native[1]["missing"][0])
         entries = findings("changelog")
         self.assertEqual([(r["path"], r["language"]) for r in entries],
-                         [("CHANGELOG.md", "en"), ("CHANGELOG.zh-CN.md", "zh-CN")])
+                         [("CHANGELOG.md", "en")])
         self.assertTrue(all("lgamma" in row["entry"] for row in entries))
 
     def test_exact_merge_ignores_earlier_lookup_and_moved_main(self):
@@ -166,7 +166,7 @@ class History(unittest.TestCase):
                 run = self.event(**batch, depth=2 if reverse else None, fails=head == self.b)
                 if head == self.b:
                     self.losses(run.stdout, "queue member #661")
-                    self.assertEqual(run.stdout.count(" loss "), 4)
+                    self.assertEqual(run.stdout.count(" loss "), 3)
                 else:
                     self.assertNotIn(" loss ", run.stdout)
                 self.assertNotIn(" review ", run.stdout)

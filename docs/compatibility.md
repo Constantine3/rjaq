@@ -2,8 +2,6 @@
 
 [<img src="rjaq-logo.png" width="92" align="right" alt="rjaq home">](../README.md)
 
-English | [简体中文](compatibility.zh-CN.md)
-
 [Guide](guide.md) · [Script upgrades](scripting.md) · [AI benchmarks](ai-benchmarks.md)
 
 For stable releases see [scripting options](#scripting-options),
@@ -50,7 +48,7 @@ behavior we intend to guarantee.
 3. For a confirmed bug, cite the evidence and explain the intended behavior,
    affected versions and impact on scripts. Preserve the correct behavior.
    Add a regression for it and a separate comparison with the pinned jq.
-   Document the difference in both languages and revisit it on upgrade.
+   Document the difference in the compatibility guide and revisit it on upgrade.
 
 Keep every mismatch visible in strict mode. Neither a suspected nor a confirmed
 bug counts as a match or licenses a broader exception. Never rewrite a recording,

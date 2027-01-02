@@ -1,0 +1,459 @@
+{
+  "date": "2027-01-02",
+  "source": "https://github.com/duckdb/duckdb",
+  "build": "8d78114e90a53823803660bf821f6073ac87da8c",
+  "version": "v2.0.1",
+  "sha256": "47d96c334a04beb3b6b9d6571eb49b97af9f6ab2d4f96d4d8eb9a3f406962117",
+  "cases": [
+    {
+      "id": "projection",
+      "query": ".usage.total_tokens",
+      "modes": [
+        "file",
+        "pipe"
+      ],
+      "timed": true,
+      "input_sha256": "18ea84404fbb3add0003d55ac5f3cbced99c69787a3ea62bb5c526b731d853b9",
+      "input_bytes": 8590,
+      "records": 97,
+      "expected_sha256": "f163c740b8781ff5394a76ae62a14b581ae1a282304ec42d4c5393c4bd188068",
+      "expected_bytes": 258,
+      "exit": 0,
+      "diagnostic": "empty"
+    },
+    {
+      "id": "sparse",
+      "query": "select(.status >= 400) | [.id, (.model | ascii_upcase), .usage.total_tokens]",
+      "modes": [
+        "file",
+        "pipe"
+      ],
+      "timed": true,
+      "input_sha256": "18ea84404fbb3add0003d55ac5f3cbced99c69787a3ea62bb5c526b731d853b9",
+      "input_bytes": 8590,
+      "records": 97,
+      "expected_sha256": "ff3a80bca75455045c45394aa6326258aec3d538739b87230ae4ae1227f0ad2a",
+      "expected_bytes": 69,
+      "exit": 0,
+      "diagnostic": "empty"
+    },
+    {
+      "id": "mapping",
+      "query": "[.id, (.model | ascii_upcase), (.usage.total_tokens * 3 + 7)]",
+      "modes": [
+        "file",
+        "pipe"
+      ],
+      "timed": true,
+      "input_sha256": "18ea84404fbb3add0003d55ac5f3cbced99c69787a3ea62bb5c526b731d853b9",
+      "input_bytes": 8590,
+      "records": 97,
+      "expected_sha256": "a232794c643815010530d7cf03d969256bab849a18bbd0cb60f9586665998b6f",
+      "expected_bytes": 1345,
+      "exit": 0,
+      "diagnostic": "empty"
+    },
+    {
+      "id": "empty",
+      "query": "select(.status >= 400) | [.id, (.model | ascii_upcase), .usage.total_tokens]",
+      "modes": [
+        "file",
+        "pipe"
+      ],
+      "timed": false,
+      "input_sha256": "08d94ea03af98eba3842f25231df660c5ae8f757b9957bc5610bc760dcbce8ad",
+      "input_bytes": 2656,
+      "records": 30,
+      "expected_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "expected_bytes": 0,
+      "exit": 0,
+      "diagnostic": "empty"
+    },
+    {
+      "id": "types",
+      "query": ".messages[0].usage.total_tokens // empty",
+      "modes": [
+        "file",
+        "pipe"
+      ],
+      "timed": false,
+      "input_sha256": "1c0ccc785c10dd35b6fab46d84527710c6f597ac13a5063c004ce0a048440644",
+      "input_bytes": 284,
+      "records": 6,
+      "expected_sha256": "010c3ebf3865851c8a8adc1f5636ae6e074216a1504dcdb2eef4bc176d67aa3c",
+      "expected_bytes": 21,
+      "exit": 0,
+      "diagnostic": "empty"
+    },
+    {
+      "id": "malformed",
+      "query": ".usage.total_tokens",
+      "modes": [
+        "file",
+        "pipe"
+      ],
+      "timed": false,
+      "input_sha256": "a686404e8140a9c3d66badbc9df3145157b5f0b06d47c5163c0d7d60a340f983",
+      "input_bytes": 100,
+      "records": 2,
+      "expected_sha256": "aa67a169b0bba217aa0aa88a65346920c84c42447c36ba5f7ea65f422c1fe5d8",
+      "expected_bytes": 2,
+      "exit": 5,
+      "diagnostic": "parse"
+    },
+    {
+      "id": "tail",
+      "query": ".usage.total_tokens",
+      "modes": [
+        "file",
+        "pipe"
+      ],
+      "timed": false,
+      "input_sha256": "b18fe2a6a9532802aaaa380b5b9ca03738e9ba6cd44d8da4c392f703757169b0",
+      "input_bytes": 43,
+      "records": 1,
+      "expected_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "expected_bytes": 0,
+      "exit": 5,
+      "diagnostic": "parse"
+    },
+    {
+      "id": "bsearch",
+      "query": "bsearch(3)",
+      "modes": [
+        "file",
+        "pipe"
+      ],
+      "timed": false,
+      "input_sha256": "76c046ae9006a67d9cde35a89ca3a9e1c18ed8963b7f4eb08900214cc9b5bb69",
+      "input_bytes": 13,
+      "records": 2,
+      "expected_sha256": "c0a0646ba9eb63a839b9876d4267da62e2e63aaaa4dc39dfe5df25439a6df77e",
+      "expected_bytes": 5,
+      "exit": 0,
+      "diagnostic": "empty"
+    }
+  ],
+  "probes": [
+    {
+      "case": "projection",
+      "mode": "file",
+      "args": [
+        "-batch",
+        "-noheader",
+        "-list",
+        ":memory:",
+        "-c",
+        "SET threads=1; SELECT CAST(json->'$.usage.total_tokens' AS BIGINT) FROM read_ndjson_objects('{input}')"
+      ],
+      "exit": 0,
+      "stdout": "f163c740b8781ff5394a76ae62a14b581ae1a282304ec42d4c5393c4bd188068",
+      "bytes": 258,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_bytes": 0,
+      "changed": false,
+      "status": "match",
+      "reason": "verified"
+    },
+    {
+      "case": "projection",
+      "mode": "pipe",
+      "args": [
+        "-batch",
+        "-noheader",
+        "-list",
+        ":memory:",
+        "-c",
+        "SET threads=1; SELECT CAST(json->'$.usage.total_tokens' AS BIGINT) FROM read_ndjson_objects('/dev/stdin')"
+      ],
+      "exit": 0,
+      "stdout": "f163c740b8781ff5394a76ae62a14b581ae1a282304ec42d4c5393c4bd188068",
+      "bytes": 258,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_bytes": 0,
+      "changed": false,
+      "status": "match",
+      "reason": "verified"
+    },
+    {
+      "case": "sparse",
+      "mode": "file",
+      "args": [
+        "-batch",
+        "-noheader",
+        "-list",
+        ":memory:",
+        "-c",
+        "SET threads=1; SELECT json_array(json->'$.id', upper(json->>'$.model'), CAST(json->'$.usage.total_tokens' AS BIGINT)) FROM read_ndjson_objects('{input}') WHERE CAST(json->'$.status' AS INTEGER) >= 400"
+      ],
+      "exit": 0,
+      "stdout": "ff3a80bca75455045c45394aa6326258aec3d538739b87230ae4ae1227f0ad2a",
+      "bytes": 69,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_bytes": 0,
+      "changed": false,
+      "status": "match",
+      "reason": "verified"
+    },
+    {
+      "case": "sparse",
+      "mode": "pipe",
+      "args": [
+        "-batch",
+        "-noheader",
+        "-list",
+        ":memory:",
+        "-c",
+        "SET threads=1; SELECT json_array(json->'$.id', upper(json->>'$.model'), CAST(json->'$.usage.total_tokens' AS BIGINT)) FROM read_ndjson_objects('/dev/stdin') WHERE CAST(json->'$.status' AS INTEGER) >= 400"
+      ],
+      "exit": 0,
+      "stdout": "ff3a80bca75455045c45394aa6326258aec3d538739b87230ae4ae1227f0ad2a",
+      "bytes": 69,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_bytes": 0,
+      "changed": false,
+      "status": "match",
+      "reason": "verified"
+    },
+    {
+      "case": "mapping",
+      "mode": "file",
+      "args": [
+        "-batch",
+        "-noheader",
+        "-list",
+        ":memory:",
+        "-c",
+        "SET threads=1; SELECT json_array(json->'$.id', upper(json->>'$.model'), (CAST(json->'$.usage.total_tokens' AS BIGINT) * 3 + 7)) FROM read_ndjson_objects('{input}')"
+      ],
+      "exit": 0,
+      "stdout": "a232794c643815010530d7cf03d969256bab849a18bbd0cb60f9586665998b6f",
+      "bytes": 1345,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_bytes": 0,
+      "changed": false,
+      "status": "match",
+      "reason": "verified"
+    },
+    {
+      "case": "mapping",
+      "mode": "pipe",
+      "args": [
+        "-batch",
+        "-noheader",
+        "-list",
+        ":memory:",
+        "-c",
+        "SET threads=1; SELECT json_array(json->'$.id', upper(json->>'$.model'), (CAST(json->'$.usage.total_tokens' AS BIGINT) * 3 + 7)) FROM read_ndjson_objects('/dev/stdin')"
+      ],
+      "exit": 0,
+      "stdout": "a232794c643815010530d7cf03d969256bab849a18bbd0cb60f9586665998b6f",
+      "bytes": 1345,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_bytes": 0,
+      "changed": false,
+      "status": "match",
+      "reason": "verified"
+    },
+    {
+      "case": "empty",
+      "mode": "file",
+      "args": [
+        "-batch",
+        "-noheader",
+        "-list",
+        ":memory:",
+        "-c",
+        "SET threads=1; SELECT json_array(json->'$.id', upper(json->>'$.model'), CAST(json->'$.usage.total_tokens' AS BIGINT)) FROM read_ndjson_objects('{input}') WHERE CAST(json->'$.status' AS INTEGER) >= 400"
+      ],
+      "exit": 0,
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_bytes": 0,
+      "changed": false,
+      "status": "match",
+      "reason": "verified"
+    },
+    {
+      "case": "empty",
+      "mode": "pipe",
+      "args": [
+        "-batch",
+        "-noheader",
+        "-list",
+        ":memory:",
+        "-c",
+        "SET threads=1; SELECT json_array(json->'$.id', upper(json->>'$.model'), CAST(json->'$.usage.total_tokens' AS BIGINT)) FROM read_ndjson_objects('/dev/stdin') WHERE CAST(json->'$.status' AS INTEGER) >= 400"
+      ],
+      "exit": 0,
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_bytes": 0,
+      "changed": false,
+      "status": "match",
+      "reason": "verified"
+    },
+    {
+      "case": "types",
+      "mode": "file",
+      "args": [
+        "-batch",
+        "-noheader",
+        "-list",
+        ":memory:",
+        "-c",
+        "SET threads=1; SELECT json->'$.messages[0].usage.total_tokens' AS value FROM read_ndjson_objects('{input}') WHERE CAST(value AS VARCHAR) NOT IN ('null', 'false')"
+      ],
+      "exit": 0,
+      "stdout": "010c3ebf3865851c8a8adc1f5636ae6e074216a1504dcdb2eef4bc176d67aa3c",
+      "bytes": 21,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_bytes": 0,
+      "changed": false,
+      "status": "match",
+      "reason": "verified"
+    },
+    {
+      "case": "types",
+      "mode": "pipe",
+      "args": [
+        "-batch",
+        "-noheader",
+        "-list",
+        ":memory:",
+        "-c",
+        "SET threads=1; SELECT json->'$.messages[0].usage.total_tokens' AS value FROM read_ndjson_objects('/dev/stdin') WHERE CAST(value AS VARCHAR) NOT IN ('null', 'false')"
+      ],
+      "exit": 0,
+      "stdout": "010c3ebf3865851c8a8adc1f5636ae6e074216a1504dcdb2eef4bc176d67aa3c",
+      "bytes": 21,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_bytes": 0,
+      "changed": false,
+      "status": "match",
+      "reason": "verified"
+    },
+    {
+      "case": "malformed",
+      "mode": "file",
+      "args": [
+        "-batch",
+        "-noheader",
+        "-list",
+        ":memory:",
+        "-c",
+        "SET threads=1; SELECT CAST(json->'$.usage.total_tokens' AS BIGINT) FROM read_ndjson_objects('{input}')"
+      ],
+      "exit": 1,
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0,
+      "stderr": "ca49fb7d413ecb94d38c96b9d65ddeaaf7f27220ffd5672ec793e85c838676f8",
+      "stderr_bytes": 229,
+      "changed": false,
+      "status": "failed",
+      "reason": "unexpected exit"
+    },
+    {
+      "case": "malformed",
+      "mode": "pipe",
+      "args": [
+        "-batch",
+        "-noheader",
+        "-list",
+        ":memory:",
+        "-c",
+        "SET threads=1; SELECT CAST(json->'$.usage.total_tokens' AS BIGINT) FROM read_ndjson_objects('/dev/stdin')"
+      ],
+      "exit": 1,
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0,
+      "stderr": "c64b4c490439e4900ebba83707268fc4a56cdad81f27869118cc8f045131c091",
+      "stderr_bytes": 215,
+      "changed": false,
+      "status": "failed",
+      "reason": "unexpected exit"
+    },
+    {
+      "case": "tail",
+      "mode": "file",
+      "args": [
+        "-batch",
+        "-noheader",
+        "-list",
+        ":memory:",
+        "-c",
+        "SET threads=1; SELECT CAST(json->'$.usage.total_tokens' AS BIGINT) FROM read_ndjson_objects('{input}')"
+      ],
+      "exit": 0,
+      "stdout": "79d03872c65b8680b09df96eeb31d4713d439108f1bad6a0bf53369a4bb30c7a",
+      "bytes": 4,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_bytes": 0,
+      "changed": false,
+      "status": "mismatch",
+      "reason": "accepted malformed input"
+    },
+    {
+      "case": "tail",
+      "mode": "pipe",
+      "args": [
+        "-batch",
+        "-noheader",
+        "-list",
+        ":memory:",
+        "-c",
+        "SET threads=1; SELECT CAST(json->'$.usage.total_tokens' AS BIGINT) FROM read_ndjson_objects('/dev/stdin')"
+      ],
+      "exit": 0,
+      "stdout": "79d03872c65b8680b09df96eeb31d4713d439108f1bad6a0bf53369a4bb30c7a",
+      "bytes": 4,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_bytes": 0,
+      "changed": false,
+      "status": "mismatch",
+      "reason": "accepted malformed input"
+    },
+    {
+      "case": "bsearch",
+      "mode": "file",
+      "args": [
+        "-batch",
+        "-noheader",
+        "-list",
+        ":memory:",
+        "-c",
+        "SET threads=1; SELECT CASE WHEN list_contains(from_json(json, '[\"INTEGER\"]'), 3) THEN len(list_filter(from_json(json, '[\"INTEGER\"]'), lambda x: x < 3)) ELSE -1 - len(list_filter(from_json(json, '[\"INTEGER\"]'), lambda x: x < 3)) END FROM read_ndjson_objects('{input}')"
+      ],
+      "exit": 0,
+      "stdout": "c0a0646ba9eb63a839b9876d4267da62e2e63aaaa4dc39dfe5df25439a6df77e",
+      "bytes": 5,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_bytes": 0,
+      "changed": false,
+      "status": "match",
+      "reason": "verified"
+    },
+    {
+      "case": "bsearch",
+      "mode": "pipe",
+      "args": [
+        "-batch",
+        "-noheader",
+        "-list",
+        ":memory:",
+        "-c",
+        "SET threads=1; SELECT CASE WHEN list_contains(from_json(json, '[\"INTEGER\"]'), 3) THEN len(list_filter(from_json(json, '[\"INTEGER\"]'), lambda x: x < 3)) ELSE -1 - len(list_filter(from_json(json, '[\"INTEGER\"]'), lambda x: x < 3)) END FROM read_ndjson_objects('/dev/stdin')"
+      ],
+      "exit": 0,
+      "stdout": "c0a0646ba9eb63a839b9876d4267da62e2e63aaaa4dc39dfe5df25439a6df77e",
+      "bytes": 5,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_bytes": 0,
+      "changed": false,
+      "status": "match",
+      "reason": "verified"
+    }
+  ]
+}

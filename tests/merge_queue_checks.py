@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import ci_jobs
 import merge_queue as queue
-from changelog_merge_checks import EN, ZH, RECORD, FIRST, SECOND, THIRD, snapshot
+from changelog_merge_checks import EN, FIRST, SECOND, THIRD, snapshot
 
 
 def connection(*values):
@@ -830,7 +830,7 @@ class Queue(unittest.TestCase):
         self.assertEqual((self.git("show-ref"), len(self.pushes), len(self.writes)), before)
 
     def check_four(self, order):
-        notes = {11: FIRST, 22: SECOND, 33: THIRD, 44: ("- Fourth.\n", "- 第四项。\n")}
+        notes = {11: FIRST, 22: SECOND, 33: THIRD, 44: "- Fourth.\n"}
 
         def shared(numbers):
             # Git must preserve independent edits in the same file at every step.
@@ -861,17 +861,14 @@ class Queue(unittest.TestCase):
         with patch.object(queue, "compose", record):
             digest = self.preview()
             preview = self.output.getvalue()
-            for name in (EN, ZH):
-                self.assertEqual(preview.count(f"--- a/{name}\n+++ b/{name}\n"), 3)
+            self.assertEqual(preview.count(f"--- a/{EN}\n+++ b/{EN}\n"), 3)
             for entry in notes.values():
-                for language in entry:
-                    self.assertIn("+" + language.splitlines()[0], preview)
+                self.assertIn("+" + entry.splitlines()[0], preview)
             for n, tree in expected.items():
                 self.assertIn(f"#{n} {heads[n]} -> {tree}", preview)
                 if n != order[0]:
                     self.assertIn(f"#{n} candidate tree {tree}", preview)
-                    for name in (EN, ZH, RECORD):
-                        self.assertIn(self.git("rev-parse", f"{tree}:{name}") + " " + name, preview)
+                    self.assertIn(self.git("rev-parse", f"{tree}:{EN}") + " " + EN, preview)
             os.environ["GIT_COMMITTER_DATE"] = "2026-01-01T00:00:01Z"
             request = self.interrupt_stage(confirmation=digest)
             self.assertNotEqual(observed[0][0], self.printed)
@@ -903,7 +900,7 @@ class Queue(unittest.TestCase):
 
     def test_same_proposal_can_hide_a_conflict_with_main(self):
         old = self.notes_base()
-        main_note = ("- Already on main.\n", "- 已在主线上。\n")
+        main_note = "- Already on main.\n"
         earlier = self.note(old, main_note)
         base = self.commit("unrelated", "main\n", earlier)
         first = self.note(base, FIRST, main_note)
@@ -959,11 +956,10 @@ class Queue(unittest.TestCase):
         baseline = "scripts/contract-baseline.tsv"
         first = self.note(base, FIRST, extra={baseline: ("100644", b"first\n")})
         controls = [
-            ("three paired", {baseline: ("100644", b"second\n")}),
-            ("three paired", {ZH: snapshot()[ZH]}),
-            ("three paired|regular file", {EN: ("120000", b"link")}),
-            ("changed file mode", {ZH: ("100755", snapshot(SECOND)[ZH][1])}),
-            ("stale review", {RECORD: snapshot(THIRD)[RECORD]}),
+            ("only the changelog", {baseline: ("100644", b"second\n")}),
+            ("only the changelog|regular file", {EN: ("120000", b"link")}),
+            ("changed file mode", {EN: ("100755", snapshot(SECOND)[EN][1])}),
+            ("must only prepend", {EN: ("100644", snapshot(SECOND)[EN][1] + b"unrelated edit\n")}),
             ("workflow", {".github/workflows/ci.yml": ("100644", b"other\n")}),
         ]
         for reason, extra in controls:

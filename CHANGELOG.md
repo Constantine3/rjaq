@@ -2,13 +2,18 @@
 
 [<img src="docs/rjaq-logo.png" width="92" align="right" alt="rjaq home">](README.md)
 
-English | [简体中文](CHANGELOG.zh-CN.md)
-
 Check `rjaq --version` before upgrading. Each version links to its original
 notes on [GitHub Releases](https://github.com/Constantine3/rjaq/releases),
 where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
+
+- Benchmark plans now accept only jq, jaq, gojq, qj, sjq and DuckDB. Regenerate
+  local plans without `--extra` and remove other entries from private path maps.
+  Keep old comparisons with their original inputs and programs. See the
+  [archive](docs/ai-benchmarks.md#choosing-comparison-tools).
+
+- Only the README and user guide remain bilingual. Update links to other pages and `licenses/THIRD_PARTY_NOTICES.md` to use the English paths. Run `python3 scripts/check-readmes.py` without a refresh step. The merge queue now accepts competing additions to `CHANGELOG.md` alone.
 
 - A [destructuring error in a product](docs/compatibility.md#destructuring-in-a-product)
   now waits for a matching result on the right. On `10`, `((. as [$a] | $a) + empty),42`
@@ -47,11 +52,7 @@ where you can download the binaries and checksums. Dates are in UTC.
   If the jump leaves no output for a single JSON file, `-i` or `-o` can
   empty the target even when `-e` returns 4.
 
-- The [working paper](paper/paper.md) connects the AnTT proofs with
-  executable examples and reports the costs of ordered workers. Release
-  rehearsals now produce reproducible English and Chinese PDFs for download.
-  Both use a single-column preprint layout with numbered equations, figures,
-  tables and citations.
+- Release rehearsals now stage the binary, `SHA256SUMS` and `verification.zip` for publication. Update download scripts to use the archive and its `verification_sha256` digest, and remove any PDF steps.
 
 - Request up to eight workers for one regular JSON file with
   [`--threads N`](docs/guide.md#request-workers-for-one-json-file). The default and

@@ -1,5 +1,5 @@
 {
-  "report": {"en": "docs/ai-benchmarks.md", "zh-CN": "docs/ai-benchmarks.zh-CN.md"},
+  "report": "docs/ai-benchmarks.md",
   "archives": {
     "v0.6.0": ["docs/ai-benchmarks.md#scale-with-the-number-of-groups", null],
     "v0.11.0": ["docs/ai-benchmarks.md", null],
@@ -29,134 +29,134 @@
     "docs/benchmarks/v0.9.0.jsonl"
   ],
   "topics": {
-    "docs/benchmark-history/upgrades-and-tools.md": {
-      "upgrade-measurements-for-group-and-projection-queries": "分组与投影查询的升级对照",
-      "choosing-comparison-tools": "选择对照工具",
-      "completed-comparison-of-raw-line-status": "原始行状态的完整对比",
-      "design-example-without-timing": "未计时的设计示例",
-      "wide-integer-division": "宽整数除法",
-      "agent-cli-integration-on-bd1c4a1": "基于-bd1c4a1-的智能体命令行集成",
-      "functional-checks": "功能检查",
-      "timing-and-memory": "耗时与内存"
-    },
-    "docs/benchmark-history/traces-and-joins.md": {
-      "trace-scaling": "轨迹规模",
-      "what-changed-since-rjaq-0110": "相较-rjaq-0110-的变化",
-      "two-binary-comparison": "两个程序的对比",
-      "trace-count-and-trace-size": "轨迹数量和大小",
-      "nested-groups-and-trace-joins": "嵌套分组与轨迹关联",
-      "scaling-retries-and-span-links": "重试和-span-关联的规模测试",
-      "streaming-summaries-and-repeated-grouping": "流式汇总与重复分组",
-      "separate-runs-of-the-two-rjaq-versions": "两个-rjaq-版本的独立运行",
-      "fixtures-and-filters": "测试数据与过滤器",
-      "out-of-order-and-high-cardinality-traces": "乱序和高基数轨迹",
-      "grouping-call-snapshots": "对调用快照分组"
-    },
-    "docs/benchmark-history/grouping-and-spill.md": {
-      "nested-groups-and-output": "嵌套分组与输出",
-      "disk-spill": "溢写到磁盘",
-      "counting-distinct-groups": "统计不同分组数",
-      "explicit-group-limits": "显式分组限制",
-      "mixed-winners-in-grouped-logs": "分组日志中混合类型的胜出记录",
-      "planned-integration-after-93-and-98": "在-93-和-98-后计划集成的改动",
-      "results-on-the-planned-parent": "计划采用的父提交上的结果",
-      "repeats-and-controls": "重复测试与对照",
-      "reproduce-the-integration-comparison": "复现集成对比",
-      "original-standalone-comparison-on-24f93b4": "基于-24f93b4-的原始独立对比"
-    },
-    "docs/benchmark-history/planning-and-memory.md": {
-      "input-planner-integration": "输入规划器集成",
-      "results-on-the-same-build": "同一构建的结果",
-      "rechecks-and-raw-samples": "复核与原始样本",
-      "what-the-checks-cover": "检查范围",
-      "repeating-the-planner-comparison": "复现规划器对比",
-      "wide-summary-objects": "宽汇总对象",
-      "streaming-map-and-add": "流式执行-map-和-add",
-      "error-order-and-fallback": "错误顺序与回退",
-      "single-1-gib-string": "单个-1-gib-字符串",
-      "looking-up-time-zone-transitions": "查找时区转换时刻",
-      "checking-for-keys-and-indices": "检查键和下标是否存在",
-      "memory-and-compatibility-limits": "内存与兼容性限制"
-    },
-    "docs/benchmark-history/sums-and-folds.md": {
-      "summing-nested-counters": "对嵌套计数器求和",
-      "nested-counter-measurements": "嵌套计数器的测量结果",
-      "existing-controls-and-nonzero-defaults": "已有对照和非零默认值",
-      "reproduce-the-nested-sums": "复现嵌套求和",
-      "published-tools-on-nested-counters": "已发布工具对嵌套计数器的处理",
-      "summing-optional-counters": "对可选计数器求和",
-      "when-a-fold-can-release-each-row": "累加时何时可以释放每条记录",
-      "input-fold-measurements-and-controls": "输入累加的测量与对照",
-      "streaming-slurped-add-with-a-default": "流式执行带默认值的整批读取求和",
-      "development-builds-and-controls": "开发构建与对照",
-      "published-tools-on-the-same-jsonl-task": "已发布工具执行同一-jsonl-任务的表现",
-      "reproduce-the-slurped-add-measurements": "复现整批读取求和测量"
-    },
-    "docs/benchmark-history/paths-and-projections.md": {
-      "indexed-paths-with-defaults": "带默认值的下标路径",
-      "reproduce-the-indexed-path-measurements": "复现下标路径测量",
-      "other-readers-on-indexed-paths": "其他读取工具对下标路径的处理",
-      "fixed-fields-with-defaults": "带默认值的固定字段",
-      "nested-fields-in-select": "select-中的嵌套字段",
-      "fixed-object-paths": "固定对象路径",
-      "literal-fields-in-materialized-map": "用-map-读取已物化数组的字面字段",
-      "projection-batch-1": "第-1-批投影",
-      "projection-batch-2": "第-2-批投影",
-      "projection-batch-3": "第-3-批投影",
-      "reproduce-the-column-measurements": "复现列测量"
-    },
-    "docs/ai-benchmarks.md": {
-      "measuring-rjaq-on-ai-logs": "用-ai-日志测量-rjaq-性能",
-      "measurement-log": "测量记录",
-      "stable-releases": "历史稳定版",
-      "requesting-json-workers": "请求-json-工作线程",
-      "timing-ordered-jsonl-workers": "按序输出的-jsonl-工作线程计时"
-    },
-    "docs/benchmark-history/event-paths.md": {
-      "signed-components-of-event-paths": "事件路径中的有符号分量",
-      "reproduce-the-event-measurements": "复现事件测量",
-      "other-readers-on-event-paths": "其他读取工具对事件路径的处理",
-      "pruning-disjoint-event-subtrees": "裁剪不相交的事件子树",
-      "development-builds": "开发构建",
-      "reproduce-the-subtree-measurements": "复现子树测量",
-      "other-readers-on-the-subtree-workload": "其他读取工具执行子树任务的表现"
-    },
-    "docs/benchmark-history/grouped-and-filtered-sums.md": {
-      "grouped-sums-with-a-fixed-object-path": "按固定对象路径分组求和",
-      "reproduce-grouped-sums-with-a-fixed-object-path": "复现按固定对象路径分组求和",
-      "filtered-sums-over-nested-fields": "筛选后对嵌套字段求和",
-      "reproduce-filtered-sums-over-nested-fields": "复现筛选后对嵌套字段求和"
-    },
-    "docs/benchmark-history/indexed-summaries-and-selection.md": {
-      "scalar-defaults-in-indexed-summaries": "带下标汇总的标量默认值",
-      "keeping-the-array-and-an-indexed-default": "同时保留数组和下标默认值",
-      "original-single-field-comparison": "最初的单字段对比",
-      "reproduce-scalar-defaults-in-indexed-summaries": "复现带下标汇总的标量默认值",
-      "fixed-array-indexes-after-select": "在-select-后读取固定数组下标",
-      "reproduce-fixed-array-indexes-after-select": "复现在-select-后读取固定数组下标"
-    },
-    "docs/benchmark-history/repeated-counts.md": {
-      "counting-repeated-keys-under-a-grouping-budget": "受限分组预算下的重复键计数",
-      "counting-outcomes-under-a-grouping-budget": "受限分组预算下的条件计数",
-      "keeping-space-for-conditional-counts": "为条件计数留出分组空间"
-    },
-    "docs/benchmark-history/slurped-lengths.md": {
-      "summing-array-lengths-in-wide-records": "宽记录中的数组长度求和"
-    },
-    "docs/benchmark-history/delimited-projection.md": {
-      "skipping-wide-csv-and-tsv-fields": "跳过宽大的-csv-和-tsv-字段",
-      "counting-bytes-in-csv-and-tsv-records": "统计-csv-和-tsv-记录的字节数"
-    },
-    "docs/benchmark-history/paired-builds.md": {
-      "comparing-long-log-memory-and-spill": "对比长日志内存和落盘"
-    },
-    "docs/benchmark-history/yaml-stream.md": {
-      "reading-yaml-before-eof": "在输入结束前读取-yaml"
-    },
-    "docs/benchmark-history/reproduction.md": {
-      "reproduce-the-comparison": "复现对比",
-      "public-data": "公开数据"
-    }
+    "docs/benchmark-history/upgrades-and-tools.md": [
+      "upgrade-measurements-for-group-and-projection-queries",
+      "choosing-comparison-tools",
+      "completed-comparison-of-raw-line-status",
+      "design-example-without-timing",
+      "wide-integer-division",
+      "agent-cli-integration-on-bd1c4a1",
+      "functional-checks",
+      "timing-and-memory"
+    ],
+    "docs/benchmark-history/traces-and-joins.md": [
+      "trace-scaling",
+      "what-changed-since-rjaq-0110",
+      "two-binary-comparison",
+      "trace-count-and-trace-size",
+      "nested-groups-and-trace-joins",
+      "scaling-retries-and-span-links",
+      "streaming-summaries-and-repeated-grouping",
+      "separate-runs-of-the-two-rjaq-versions",
+      "fixtures-and-filters",
+      "out-of-order-and-high-cardinality-traces",
+      "grouping-call-snapshots"
+    ],
+    "docs/benchmark-history/grouping-and-spill.md": [
+      "nested-groups-and-output",
+      "disk-spill",
+      "counting-distinct-groups",
+      "explicit-group-limits",
+      "mixed-winners-in-grouped-logs",
+      "planned-integration-after-93-and-98",
+      "results-on-the-planned-parent",
+      "repeats-and-controls",
+      "reproduce-the-integration-comparison",
+      "original-standalone-comparison-on-24f93b4"
+    ],
+    "docs/benchmark-history/planning-and-memory.md": [
+      "input-planner-integration",
+      "results-on-the-same-build",
+      "rechecks-and-raw-samples",
+      "what-the-checks-cover",
+      "repeating-the-planner-comparison",
+      "wide-summary-objects",
+      "streaming-map-and-add",
+      "error-order-and-fallback",
+      "single-1-gib-string",
+      "looking-up-time-zone-transitions",
+      "checking-for-keys-and-indices",
+      "memory-and-compatibility-limits"
+    ],
+    "docs/benchmark-history/sums-and-folds.md": [
+      "summing-nested-counters",
+      "nested-counter-measurements",
+      "existing-controls-and-nonzero-defaults",
+      "reproduce-the-nested-sums",
+      "published-tools-on-nested-counters",
+      "summing-optional-counters",
+      "when-a-fold-can-release-each-row",
+      "input-fold-measurements-and-controls",
+      "streaming-slurped-add-with-a-default",
+      "development-builds-and-controls",
+      "published-tools-on-the-same-jsonl-task",
+      "reproduce-the-slurped-add-measurements"
+    ],
+    "docs/benchmark-history/paths-and-projections.md": [
+      "indexed-paths-with-defaults",
+      "reproduce-the-indexed-path-measurements",
+      "other-readers-on-indexed-paths",
+      "fixed-fields-with-defaults",
+      "nested-fields-in-select",
+      "fixed-object-paths",
+      "literal-fields-in-materialized-map",
+      "projection-batch-1",
+      "projection-batch-2",
+      "projection-batch-3",
+      "reproduce-the-column-measurements"
+    ],
+    "docs/ai-benchmarks.md": [
+      "measuring-rjaq-on-ai-logs",
+      "measurement-log",
+      "stable-releases",
+      "requesting-json-workers",
+      "timing-ordered-jsonl-workers"
+    ],
+    "docs/benchmark-history/event-paths.md": [
+      "signed-components-of-event-paths",
+      "reproduce-the-event-measurements",
+      "other-readers-on-event-paths",
+      "pruning-disjoint-event-subtrees",
+      "development-builds",
+      "reproduce-the-subtree-measurements",
+      "other-readers-on-the-subtree-workload"
+    ],
+    "docs/benchmark-history/grouped-and-filtered-sums.md": [
+      "grouped-sums-with-a-fixed-object-path",
+      "reproduce-grouped-sums-with-a-fixed-object-path",
+      "filtered-sums-over-nested-fields",
+      "reproduce-filtered-sums-over-nested-fields"
+    ],
+    "docs/benchmark-history/indexed-summaries-and-selection.md": [
+      "scalar-defaults-in-indexed-summaries",
+      "keeping-the-array-and-an-indexed-default",
+      "original-single-field-comparison",
+      "reproduce-scalar-defaults-in-indexed-summaries",
+      "fixed-array-indexes-after-select",
+      "reproduce-fixed-array-indexes-after-select"
+    ],
+    "docs/benchmark-history/repeated-counts.md": [
+      "counting-repeated-keys-under-a-grouping-budget",
+      "counting-outcomes-under-a-grouping-budget",
+      "keeping-space-for-conditional-counts"
+    ],
+    "docs/benchmark-history/slurped-lengths.md": [
+      "summing-array-lengths-in-wide-records"
+    ],
+    "docs/benchmark-history/delimited-projection.md": [
+      "skipping-wide-csv-and-tsv-fields",
+      "counting-bytes-in-csv-and-tsv-records"
+    ],
+    "docs/benchmark-history/paired-builds.md": [
+      "comparing-long-log-memory-and-spill"
+    ],
+    "docs/benchmark-history/yaml-stream.md": [
+      "reading-yaml-before-eof"
+    ],
+    "docs/benchmark-history/reproduction.md": [
+      "reproduce-the-comparison",
+      "public-data"
+    ]
   },
   "sections": {
     "measuring-rjaq-on-ai-logs": [1, "#stable-releases", "#reproduce-the-comparison"],
@@ -170,6 +170,10 @@
     ],
     "choosing-comparison-tools": [
       2,
+      "docs/benchmarks/pre-beta-2026-12-30/stable.json",
+      "docs/benchmarks/pre-beta-2026-12-30/stable-tools.json",
+      "docs/benchmarks/pre-beta-2026-12-30/stable.jsonl",
+      "docs/benchmarks/duckdb-probes-2027-01-02.json",
       "#other-readers-on-event-paths",
       "docs/benchmarks",
       "#other-readers-on-the-subtree-workload",
@@ -608,6 +612,7 @@
     ".github/PULL_REQUEST_TEMPLATE.md": ["#choosing-comparison-tools", "#"],
     "AGENTS.md": ["#choosing-comparison-tools", "#stable-releases", "#"],
     "CHANGELOG.md": [
+      "#choosing-comparison-tools",
       "#requesting-json-workers",
       "#keeping-space-for-conditional-counts",
       "#timing-ordered-jsonl-workers",
@@ -728,7 +733,6 @@
     "docs/release-ci.md": ["#choosing-comparison-tools"],
     "docs/roadmap.md": ["#", "@a2b17535d960bd75c0a0a2071c7fb536d6c69963/docs/roadmap.md"],
     "docs/stable-comparison.md": ["docs/benchmarks/latency-2026-12-31/manifest.json", "docs/benchmarks/latency-2026-12-31/samples.jsonl", "#stable-releases", "#measurement-log", "#reproduce-the-comparison"],
-    "paper/paper.md": ["docs/benchmarks/jsonl-threads/README.md", "docs/benchmarks/jsonl-threads/peers/comparison.md", "docs/benchmarks/jsonl-threads/samples.jsonl", "docs/benchmarks/jsonl-threads/README.md"],
     "tests/jsonl_order.md": ["docs/benchmarks/jsonl-threads/README.md", "docs/benchmarks/jsonl-threads/peers/comparison.md", "docs/benchmarks/jsonl-workers/evidence.json", "docs/benchmarks/jsonl-workers/run.py", "docs/benchmarks/jsonl-workers/controls.json", "docs/benchmarks/jsonl-workers/probes.jsonl", "docs/benchmarks/jsonl-workers/samples.jsonl"]
   }
 }

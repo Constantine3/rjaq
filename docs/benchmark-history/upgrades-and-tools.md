@@ -1,7 +1,5 @@
 # Upgrades and tool selection
 
-English | [简体中文](upgrades-and-tools.zh-CN.md)
-
 [Benchmark history](../ai-benchmarks.md)
 
 ## Upgrade measurements for group and projection queries
@@ -103,12 +101,21 @@ medians, relative to 0.15.1.
 
 ## Choosing comparison tools
 
-Start each benchmark or design review with the user operation, input format
-and observable contract. Search for that operation in current project
-manuals, release notes and repositories. Follow links to alternatives and
-try the relevant ones, including new projects. Recheck commands and the
-latest applicable releases on each task. Historical measurements cover
-only the builds, tools and cases named there.
+Use jq, jaq, gojq, qj and sjq for identical CLI commands. Report DuckDB
+SQL separately. The older studies below include retired tools. Their
+measurements apply only to the named programs, inputs and conditions.
+
+The 2026-12-30 [manifest](../benchmarks/pre-beta-2026-12-30/stable.json),
+[programs](../benchmarks/pre-beta-2026-12-30/stable-tools.json) and
+[raw samples](../benchmarks/pre-beta-2026-12-30/stable.jsonl) preserve
+the last broad comparison. For later comparisons, verify each retained
+program against the reviewed inventory before running it.
+
+On 2027-01-02, [DuckDB probes](../benchmarks/duckdb-probes-2027-01-02.json)
+used the SQL in [the local comparison](../development.md#compare-local-jsonl-tools).
+Of 16 file and pipe checks, 12 matched. On both transports, a bad second
+record lost the first output and exited 1. A trailing comma in a nested
+array was accepted. Exclude these four outcomes from timing.
 
 Default to the latest published stable artifacts, excluding prereleases.
 Verify rjaq against the release and the formula. Keep exact tags, revisions,
@@ -118,20 +125,9 @@ dates without version numbers in new benchmark text, tables, charts and
 README highlights. The READMEs can select verified strengths with a direct
 link to the complete results, including slower cases, failures and exclusions.
 
-| Workload | Starting points for discovery |
-|---|---|
-| JSON queries | [jq](https://github.com/jqlang/jq), [jaq](https://github.com/01mf02/jaq), [gojq](https://github.com/itchyny/gojq), [6/qj](https://github.com/6/qj), [simdjson/sjq](https://github.com/simdjson/sjq), [Enriquefft/zq](https://github.com/Enriquefft/zq) |
-| Record analytics | [Miller](https://github.com/johnkerl/miller), [qsv](https://github.com/dathere/qsv), [DuckDB](https://github.com/duckdb/duckdb), [Polars](https://github.com/pola-rs/polars) |
-| YAML | [Mike Farah yq](https://github.com/mikefarah/yq), [PyYAML](https://github.com/yaml/pyyaml) |
-| Inspection | [fx](https://github.com/antonmedv/fx), [jqp](https://github.com/noahgorstein/jqp), [jless](https://github.com/PaulJuliusMartinez/jless), [gron](https://github.com/tomnomnom/gron) |
-
-For ordered JSON events, also check [tq](https://github.com/commandzero/tq).
 The [event path survey](../ai-benchmarks.md#other-readers-on-event-paths) separates ordinary
 streaming, error recovery and token-size limits.
 
-For each project record the date, URL, exact version or revision, build
-source, command, observation, limitations and a decision for rjaq. Keep one
-result per tool and case. A tool can match one filter and fail another.
 Run all applicable peers. Separate identical commands from native equivalents.
 Use independent expected bytes and order, status, diagnostics and any file
 effects. Check edge cases and malformed input before timing. Record mismatches,
@@ -142,7 +138,7 @@ For timings, keep both rjaq revisions and executable SHA-256 digests. Record
 the generator, seed, input size and digest, output checks, host, CPU limits,
 concurrency, file or pipe, warmups and interleaved repetitions. Save raw
 wall time, peak RSS and relevant temporary I/O under [benchmarks](../benchmarks/).
-Report slowdowns and memory increases alongside gains in both languages.
+Report slowdowns and memory increases alongside gains.
 Keep the full [correctness and upgrade checks](../../CONTRIBUTING.md#test-interpreter-changes)
 and pinned references. Use local fixtures in required CI. Survey tools
 require no downloads there.

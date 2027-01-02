@@ -1,7 +1,5 @@
 # Planning, summaries and memory
 
-English | [简体中文](planning-and-memory.zh-CN.md)
-
 [Benchmark history](../ai-benchmarks.md)
 
 ## Input planner integration

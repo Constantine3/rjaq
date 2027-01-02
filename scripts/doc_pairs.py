@@ -12,12 +12,7 @@ from urllib.parse import unquote, urlsplit
 
 
 INVENTORY = Path(__file__).with_name("doc-pages.json")
-# #334 permits only these original migrations. Finishing one frees no slot.
-MIGRATIONS = {
-    ".github/PULL_REQUEST_TEMPLATE.md": 382, "AGENTS.md": 381,
-    "CODE_OF_CONDUCT.md": 382, "SECURITY.md": 382, "THIRD_PARTY_NOTICES.md": 383,
-    "docs/ai-benchmarks.md": 342, "docs/compatibility.md": 379, "tests/upstream/README.md": 380,
-}
+BILINGUAL = ("README.md", "docs/guide.md")
 REPOSITORY_BLOB = "https://github.com/Constantine3/rjaq/blob/"
 # Checked against the named Git trees. An archived path or fragment
 # cannot be inferred from the current checkout or today's translations.
@@ -148,56 +143,32 @@ def documentation_files(suffix):
                 yield (Path(root) / name).as_posix()
 
 
-def discover(report_pending):
-    # #334: move an English path from pending to required with its translation.
-    # A completed pair stays required even if both files and all links vanish.
+def discover():
+    """Check the English inventory and the two user-facing translations."""
     inventory = json.loads(INVENTORY.read_text(encoding="utf-8"))
-    required, pending = inventory["required"], inventory["pending"]
-    if len(set(required)) != len(required) or set(required) & pending.keys():
-        raise ValueError(f"Invalid or overlapping documentation entries in {INVENTORY.name}")
-    if report_pending:
-        print(f"Pending translations: {len(pending)}")
-        for page, issue in pending.items():
-            print(f"  {page} (#{issue})")
+    required = inventory["required"]
+    if (len(set(required)) != len(required) or inventory.get("bilingual") != list(BILINGUAL)
+            or not set(BILINGUAL) <= set(required)
+            or any(not name.endswith(".md") or name.endswith(".zh-CN.md") for name in required)):
+        raise ValueError(f"Invalid documentation entries in {INVENTORY.name}")
     paths = set(documentation_files(".md"))
     pairs = {}
-    for en in [*required, *pending]:
-        if not en.endswith(".md") or en.endswith(".zh-CN.md"):
-            raise ValueError(f"Expected an English Markdown path in {INVENTORY.name}: {en}")
+    for en in BILINGUAL:
         zh = en.removesuffix(".md") + ".zh-CN.md"
-        if en in pending:
-            if type(pending[en]) is not int or MIGRATIONS.get(en) != pending[en]:
-                raise ValueError(f"Unknown pending translation: {en} (#{pending[en]})")
-            if en not in paths:
-                raise ValueError(f"Missing pending original {en} (#{pending[en]})")
-            if zh in paths:
-                raise ValueError(f"{zh} exists: move {en} from pending to required in {INVENTORY.name}")
-            continue
-        if en not in paths or zh not in paths:
-            raise ValueError(f"Missing required documentation pair: {en} and {zh}")
-        pairs[en] = zh
-        pairs[zh] = en
-    unknown = paths - pairs.keys() - pending.keys()
-    if unknown:
-        stem = min(unknown).removesuffix(".md").removesuffix(".zh-CN")
-        raise ValueError(f"Unclassified pair: {stem}.md and {stem}.zh-CN.md. Register in {INVENTORY.name}")
+        pairs[en], pairs[zh] = zh, en
+    expected = set(required) | pairs.keys()
+    if paths != expected:
+        raise ValueError(f"Documentation inventory mismatch: missing {sorted(expected - paths)}, "
+                         f"unregistered {sorted(paths - expected)}")
     return {name: list(sections(name)) for name in sorted(paths)}, pairs
 
 
 def switch_label(source):
-    # Only the default PR template is copied into an English-only discussion.
-    if source == ".github/PULL_REQUEST_TEMPLATE.md":
-        return "Simplified Chinese reference"
     return "English" if source.endswith(".zh-CN.md") else "简体中文"
 
 
 def resolve(source, target, label, pairs, destinations):
     """Validate a real target before normalizing its locale or fragment."""
-    if (source in pairs and source in (".github/PULL_REQUEST_TEMPLATE.md", ".github/PULL_REQUEST_TEMPLATE.zh-CN.md")
-            and label == switch_label(source)):
-        expected = REPOSITORY_BLOB + "main/" + pairs[source]
-        if target != expected:
-            raise ValueError(f"{source} -> {target} must switch to {expected}")
     url = urlsplit(target)
     if target.startswith(REPOSITORY_BLOB + "main/"):
         # PR templates use absolute links. Validate every main target against
@@ -227,7 +198,9 @@ def resolve(source, target, label, pairs, destinations):
     fragment = unquote(url.fragment)
     if name.endswith(".md"):
         if name not in destinations and name not in pairs:
-            raise ValueError(f"{error} is not classified")
+            registered = json.loads(INVENTORY.read_text(encoding="utf-8"))["required"]
+            if name not in registered:
+                raise ValueError(f"{error} is not classified")
         if fragment:
             # An isolated pair may link to a registered page in the trusted checkout.
             if name not in destinations:
@@ -343,16 +316,14 @@ def facts(section, source, pairs, destinations):
             "table": table, **inline(section.prose)}
 
 
-def paired_sections(*, report_pending=False):
+def paired_sections():
     """Return checked (English, Chinese) sections by stem in document order."""
-    pages, pairs = discover(report_pending)
+    pages, pairs = discover()
     return check_pairs(pages, pairs)
 
 
 def check_pairs(pages, pairs):
     """Validate the supplied sections using the trusted map of translation targets."""
-    if unpaired := pages.keys() - pairs.keys():
-        raise ValueError(f"Translation required for review: {min(unpaired)}")
     destinations = {path: anchors(items) for path, items in pages.items()}
     checked = {}
     for path, items in pages.items():
@@ -374,11 +345,6 @@ def check_pairs(pages, pairs):
         error = f"Mismatch in {stem}"
         if [s.level for s in pages[en]] != [s.level for s in pages[zh]]:
             raise ValueError(f"{error} heading levels ({en}, {zh})")
-        if stem == "CHANGELOG":
-            releases = [[s.heading for s in pages[path] if re.search(r"\d{4}-\d{2}-\d{2}|/releases/tag/", s.heading)]
-                        for path in (en, zh)]
-            if releases[0] != releases[1]:
-                raise ValueError(f"{error} release headings ({en}, {zh})")
         for index, (left, right) in enumerate(zip(checked[en], checked[zh])):
             left["table"], right["table"] = (table_order(left["table"], right["table"]),
                                              table_order(right["table"], left["table"]))

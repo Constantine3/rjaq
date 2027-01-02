@@ -1,7 +1,5 @@
 # Checking jq semantics with AnTT
 
-English | [简体中文](semantics.zh-CN.md)
-
 What should `empty, .` produce for the input `null`? The first filter emits nothing.
 The second emits the original value once. A single null result and no results are observably different.
 
@@ -694,7 +692,7 @@ python3 tests/semantic_replay.py ./bazel-bin/rjaq
 ```
 
 `checks` reports candidates. It compares the actual test merge with its base and each independent
-queue member, or a push with its first parent. Review inventory changes in both languages.
+queue member, or a push with its first parent. Review any changes to the inventory.
 Keep existing IDs, source references, guarantees, bindings, counterexamples and the coverage floor.
 A new rule needs a precise scope, a reference and an issue before it joins the denominator.
 
@@ -727,34 +725,3 @@ After [setup](development.md#build), run the same local stages with the followin
 ./scripts/ci.sh check
 ./scripts/ci.sh core
 ```
-
-## Maintain the working paper
-
-The [working paper](../paper/paper.md) distinguishes results on the model from checked production
-rules and empirical observations. When adding a rule, discuss the exact rule ID, hypotheses and
-remaining gaps outside the generated blocks. For an experiment, pin the inputs and executable,
-include all relevant outcomes and link the raw data. Revisit the abstract and conclusions.
-The [index](../paper/claims.json) binds the text to proof sources, replay cases, controls,
-the experiment archive and any active stable measurements. Changing these inputs requires
-regeneration. The offline check alone cannot establish a theorem or interpret a measurement.
-
-Run `python3 scripts/paper.py --write` from the repository root. Compare the two texts, tables,
-figures and [references](../paper/references.bib). After review, run
-`python3 scripts/check-readmes.py --refresh paper/paper.md paper/paper.zh-CN.md`.
-Run `./scripts/ci.sh check` for offline validation. Only a successful `core` run with both Rattle
-verdicts, native tests, CLI replays and negative controls certifies the reported rules.
-
-For a Linux x86-64 preview, run `python3 scripts/paper_pdf.py`. The [builder](../scripts/paper_pdf.py)
-downloads pinned [Pandoc](https://github.com/jgm/pandoc/releases), [Typst](https://github.com/typst/typst/releases)
-and [Noto Serif SC](https://github.com/notofonts/noto-cjk) files into `out/paper-tools`.
-It verifies their SHA-256 digests on every use. With this cache, pass `--offline` to prohibit downloads.
-The [template](../scripts/paper.typ) uses a single-column arXiv-style preprint layout.
-Keep numbered `math` blocks and inline formulas identical in both languages. Leave a space
-before inline math so GitHub recognizes the opening delimiter. Check the in-text citations against
-the BibTeX editions and review the table captions above each table and the figure caption below
-the plot. When pagination changes, inspect every page in both languages before updating the
-page count in the template.
-
-Inspect both PDFs in `out/paper`. The builder targets PDF/A-2u and uses the latest measurement
-day in UTC for reproducible file metadata. Hosted `core` builds each twice and compares the bytes.
-The [release guide](releasing.md) covers the tagged copies. Release builds do not submit to arXiv.

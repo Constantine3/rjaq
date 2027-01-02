@@ -1,6 +1,6 @@
 # Ordered JSONL peer survey
 
-[简体中文](README.zh-CN.md) · [Results](comparison.md) · [Program identities](programs.json) · [Commands and host](evidence.json)
+[Results](comparison.md) · [Program identities](programs.json) · [Commands and host](evidence.json)
 
 On 2026-12-31 we checked published programs for [worker dispatch](https://github.com/Constantine3/rjaq/issues/308) and [short-record handoffs](https://github.com/Constantine3/rjaq/issues/712). This is an external CLI control. The candidate measurements establish the actual worker counts, handoffs and pending bytes. These observations on one shared Linux machine are unsuitable as timing thresholds.
 
@@ -13,9 +13,7 @@ sha256sum --quiet -c SHA256SUMS
 python3 -IBS verify.py
 scratch=$(mktemp -d)
 python3 -IBS present.py --subset 308 > "$scratch/table.md"
-python3 -IBS present.py --subset 308 --zh > "$scratch/table.zh-CN.md"
 cmp comparison.md "$scratch/table.md"
-cmp comparison.zh-CN.md "$scratch/table.zh-CN.md"
 python3 -IBS present.py --subset 712 --json > "$scratch/short.json"
 python3 -IBS present.py --metric first_ns > "$scratch/first.md"
 ```

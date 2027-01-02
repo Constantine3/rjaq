@@ -35,7 +35,7 @@ CONVERTER = "1.4.3"
 TRACES = "37d3afe6bb6c42ada9a075da7f112692c0d824fe228440edc133370be14b369f"
 WALL = 120
 RSS_GIB, ARENA_GIB = 4, 24
-CLI = ("jq", "jaq", "gojq", "qj", "sjq", "zq")
+CLI = ("jq", "jaq", "gojq", "qj", "sjq")
 PAIR = ("rjaq", "before")
 # Floor for the existing drivers. Newly registered query suites run automatically.
 MINIMUM = {"general": 6, "equivalent": 14, "defaults": 10, "group-stats": 4, "input-fold": 6,
@@ -54,45 +54,13 @@ PINS = {
     "sjq": ("simdjson/sjq@v0.4.1/sjq-linux-x86_64.tar.gz",
              "60200bcf5fafda15e2a09cff6f9ef920043f4dd2072d87ef802dbbb6ba277f9b",
              "21bd5a9c3a2ce485d67a0c5f15ffe8ba65354ec060f3b9d8b1e7a4c258a4c4f4"),
-    "zq": ("Enriquefft/zq@v0.2.3/zq-0.2.3-linux-amd64.tar.gz",
-            "bbea720970c0efd00ab02fce11ae5f091337485c00623c2d278aa2c5e469133b",
-            "54e21236b6943e59c47b13f4b12eadd7fd4b5ae2ea83e49982a750829e0bff50"),
     "gojq": ("itchyny/gojq@v0.12.21/gojq_v0.12.21_linux_amd64.tar.gz",
               "065ba52401a5fdc1f3e475ba392c55783c5752a4779c0a1e8359fc94a7b53e5f",
               "072f38f0d3bd60972f85e2e464e796210a0fe0626418fcc678a29429c7e70c7e"),
     "duckdb": ("duckdb/duckdb@v2.0.1/duckdb-cli-linux-amd64.tar.gz",
                 "b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca",
                 "47d96c334a04beb3b6b9d6571eb49b97af9f6ab2d4f96d4d8eb9a3f406962117"),
-    "qsv": ("dathere/qsv@30.0.0/qsv-30.0.0-x86_64-unknown-linux-gnu.zip",
-             "a726a562d4e39452d01c5db43ec994fdeb4e71d3fe32a9404e18cdb96fa02866",
-             "5f4725d5315ca0c8ce9f5c98e2b3205d4259ac5e08d804e6e180a21485d5f40a"),
-    "mlr": ("johnkerl/miller@v6.25.0/miller-6.25.0-linux-amd64.tar.gz",
-             "9ae4cf8c3746cbd3c34f80c95dae6c2e28c8d40136cfa089b30a167c0d0d0b04",
-             "75a8c12c035d869ee0450e0e5571eabe5a41392144fd24beb977c4f9f24a91e0"),
-    "yq": ("mikefarah/yq@v4.55.1/yq_linux_amd64.tar.gz",
-            "9712220c831772cd6f82598900dafb30542ba525d0345d8b0b7eda5fe7bd12ee",
-            "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9"),
-    "fx": ("antonmedv/fx@40.0.2/fx_linux_amd64",
-            "1bafc3685d531a2440cdf14d756d7aa396b1ed401eb51dda90148685e4eba9a8"),
-    "dasel": ("TomWright/dasel@v3.12.1/dasel_linux_amd64.gz",
-               "9b33eeb53ec486ce1b62f619ccacb610b97d5faf3328017b7f98b295f5015b98",
-               "faa0c23edcd91c400a9ce401a0b2ab0840a969b0c287fef6a79db498e0724001"),
-    "jql": ("yamafaktory/jql@jql-v9.0.6/jql-v9.0.6-x86_64-unknown-linux-musl.tar.gz",
-             "1db7b9411afaade0a3233f13779ad547e2336639913af9092a84a2c67691beb1",
-             "22d94f90d4e57763ec71fee594c96140bda13eb6d2b50885ed23878aaf7b3a4b"),
-    "jg": ("micahkepe/jsongrep@v0.11.0/jsongrep-0.11.0-x86_64-unknown-linux-musl.tar.gz",
-            "ba3e101db2cad519802c82238aaa6293bf3c8122ac759cf64c9841effbf4edde",
-            "4128e481e3a2c22789e3cd65cb75dd243b4c9566b7e64a6d805ef67c6184fcff"),
-    "jj": ("tidwall/jj@v1.9.2/jj-1.9.2-linux-amd64.tar.gz",
-            "839928cd38453e6c5f06220e51e7fe3c5a9c13a72f48787d57ebb0fe1656fb09",
-            "6f5c2dbdb7258b7899c210048db9ad382945be574dc308c2da7b9b6d095047bc"),
-    "jp": ("jmespath/jp@0.2.1/jp-linux-amd64",
-            "f3c5d4cd38a971d9c1666555deb208f080b62708b89d0f5f615e4ae605a0cb8e"),
-    "qq": ("JFryy/qq@v0.6.0/qq-v0.6.0-linux-amd64.tar.gz",
-            "6581e85234e5faa45dae3772490ec25389d5ed3ae026327b8299423d89e761ef",
-            "788a065958bfaf0b7df079644562f22c6614c488ff4582751e35fe0adfbdadbf"),
 }
-POLARS = "8291c1b91b0e6d641ce38ed6baacd42c5cfcf051b5a6af05bcdb016c5b331814"
 
 
 def sha(path):
@@ -119,7 +87,7 @@ def acquire(cache, name, pin):
             # Select one regular member. Never extract archive paths into the cache.
             with binary.open("wb") as out:
                 if source.endswith(".tar.gz"):
-                    member = "yq_linux_amd64" if name == "yq" else name
+                    member = name
                     with tarfile.open(package, "r:gz") as files:
                         item, = (r for r in files if r.isfile() and Path(r.name).name == member)
                         with files.extractfile(item) as data:
@@ -187,94 +155,24 @@ def cases_for(suite, root, public):
 
 # Native controls read the same file-backed stdin. No external conversion,
 # aggregation or sorting is hidden in these measurements.
-POLARS_QUERY = """
-import sys
-sys.path.insert(0, sys.argv[1])
-import polars as pl
-key = sys.argv[2]
-def scan(schema):
-    return pl.scan_ndjson(sys.stdin.buffer, schema=schema, credential_provider=None)
-if key == 'usage':
-    frame = scan({key: pl.Struct({'total_tokens': pl.Int64})})
-    print(frame.select(pl.col(key).struct.field('total_tokens')).collect().item())
-elif key == 'model':
-    frame = scan({key: pl.String, 'resolved': pl.Boolean})
-    groups = frame.group_by(key).agg(pl.len().alias('attempts'), pl.col('resolved').sum().alias('solved'))
-    print(groups.sort(key).collect(engine='streaming').write_json())
-else:
-    items = pl.List(pl.Struct({'role': pl.String}))
-    frame = scan({key: pl.List(items) if key == 'question' else items})
-    print(frame.select(pl.col(key).list.len().sum()).collect(engine='streaming').item())
-"""
-
-
 def native(suite, name, query):
     if query == ".usage.total_tokens":
-        key = "usage"
         limit = 1100000000 if suite == "large-prompt" else 70000000
         sql = ("SELECT usage.total_tokens FROM read_ndjson('/dev/stdin', "
                "columns={usage:'STRUCT(total_tokens BIGINT)'}, "
                f"maximum_object_size={limit})")
-        qsv = "SELECT usage.total_tokens AS t FROM read_ndjson('/dev/stdin')"
-        commands = {
-            "yq": ["-p=json", "-o=json", "-I=0", "-N", query],
-            "fx": ["--strict", query],
-            "dasel": ["-i", "json", "-o", "json", "--compact", query[1:]],
-            "jql": ['"usage""total_tokens"'],
-            "jg": ["--porcelain", "-f", "json", query[1:]],
-            "jj": ["-n", query[1:]],
-            "jp": ["-c", query[1:]],
-            "qq": ["-i", "json", "-o", "json", "-c", query],
-            "mlr": ["--ijsonl", "put", "-q", 'print $usage["total_tokens"]'],
-        }
     elif suite == "public":
-        commands = {}
         if name == "SWE outcomes":
-            key = "model"
             sql = ("SELECT to_json(list(struct_pack(model:=model,attempts:=attempts,solved:=solved) ORDER BY model)) "
                    "FROM (SELECT model,count(*) AS attempts,count(*) FILTER (WHERE resolved) AS solved "
                    "FROM read_ndjson('/dev/stdin',columns={model:'VARCHAR',resolved:'BOOLEAN'}) GROUP BY model)")
-            qsv = ("SELECT model, COUNT(*) AS attempts, SUM(CAST(resolved AS INT)) AS solved FROM "
-                   "read_ndjson('/dev/stdin', schema => {'model':'VARCHAR','resolved':'BOOLEAN'}) "
-                   "GROUP BY model ORDER BY model")
-            yq = ('[{"model":.model,"resolved":.resolved}] | group_by(.model) | sort_by(.[0].model) | '
-                  'map({"model":.[0].model,"attempts":length,"solved":(map(select(.resolved))|length)})')
-            fx = ("x=>JSON.stringify(Object.values(x.reduce((a,r)=>{const v=a[r.model]??={model:r.model,"
-                  "attempts:0,solved:0};v.attempts++;v.solved+=Number(r.resolved);return a},Object.create(null)))"
-                  ".sort((a,b)=>a.model<b.model?-1:a.model>b.model?1:0))")
-            mlr = (r'@a[$model]+=1; @s[$model]+=($resolved ? 1 : 0); end {sep=""; printn "["; '
-                   r'for(k,v in sort(@a,"f")){printn sep."{\"model\":".json_stringify(k).",\"attempts\":".v.'
-                   r'",\"solved\":".@s[k]."}";sep=","} print "]"}')
-            query = (r'group_by(.model)|map("{\"model\":"+(.[0].model|tojson)+",\"attempts\":"+(length|tostring)'
-                     r'+",\"solved\":"+(map(select(.resolved))|length|tostring)+"}")|"["+join(",")+"]"')
         else:
             key = "messages" if name == "SWE messages" else "question"
             sql = f"SELECT SUM(json_array_length({key})) FROM read_ndjson('/dev/stdin',columns={{{key}:'JSON'}})"
-            qsv = f"SELECT SUM(ARRAY_LENGTH({key})) AS n FROM read_ndjson('/dev/stdin')"
-            yq = f"[.{key} | length] | .[] as $n ireduce (0; . + $n)"
-            fx = f"x=>x.reduce((s,r)=>s+r.{key}.length,0)"
-            mlr = f"@n+=length(${key}); end {{print @n}}"
-            commands["jg"] = ["--porcelain", "--count", "-f", "jsonl", f"[*].{key}[*]"]
-        commands.update(yq=["ea", "-p=json", "-o=json", "-I=0", yq, "-"],
-                        qq=["-r", "-c", "-M", "-i", "json", "-s", query],
-                        fx=["--strict", "--slurp", fx], mlr=["--ijsonl", "put", "-q", mlr])
     else:
         return {}
-    commands["duckdb"] = ["-batch", "-noheader", "-list", ":memory:", "-c",
-                          "SET threads=2; SET memory_limit='2GB'; " + sql]
-    commands["polars"] = [key]
-    commands["qsv"] = ["sqlp", "SKIP_INPUT", qsv, "--format", "jsonl" if key == "usage" else "json",
-                       "--streaming", "--quiet"]
-    return commands
-
-
-def native_output(suite, name, expected):
-    """qsv's native framing is reported separately, without a hidden adapter."""
-    if suite in ("defaults", "ai", "large-prompt"):
-        return b'{"t":' + expected.rstrip(b"\n") + b"}\n"
-    if name == "SWE outcomes":
-        return expected.rstrip(b"\n")
-    return b'[{"n":' + expected.rstrip(b"\n") + b"}]"
+    return {"duckdb": ["-batch", "-noheader", "-list", ":memory:", "-c",
+                       "SET threads=2; SET memory_limit='2GB'; " + sql]}
 
 
 def wait_bounded(child, timeout):
@@ -314,7 +212,7 @@ def measure(command, case, root, *, previous=False, timeout=WALL):
     cmd = ["prlimit", "--core=0", f"--as={address << 30}", f"--fsize={64 << 20}", "--",
            "/usr/bin/time", "-q", "-o", cost, "-f", "%M", "--", *command]
     env = dict(HOME=str(root), TMPDIR=str(root), PATH="/usr/bin:/bin", TZ="UTC", LC_ALL="C.UTF-8",
-               USER="bench", QSV_NO_UPDATE="1", QSV_NO_NEWS="1")
+               USER="bench")
     with case.source.open("rb") as source, output.open("wb") as out, diagnostic.open("wb") as err:
         start = time.perf_counter_ns()
         with subprocess.Popen(cmd, stdin=source, stdout=subprocess.PIPE if pipe else out, stderr=err,
@@ -386,15 +284,10 @@ def required_control(tool, suite, name):
 
 def comparison(tool, flags, info, case, programs, root):
     kind = "same-cli" if tool in CLI else "native"
-    if tool == "qsv":
-        kind = "native-framing"
-        case = case._replace(expected=native_output(info["suite"], info["case"], case.expected))
     row = dict(info, program=tool, kind=kind, args=flags, expected_sha256=queries.digest(case.expected))
     if info["suite"] == "group-stats":
         return dict(row, status="excluded", reason="rjaq-specific group budget and statistics")
     prefix = [programs[tool]]
-    if tool == "polars":
-        prefix = [sys.executable, "-BIS", "-c", POLARS_QUERY, programs[tool].parents[1]]
     samples = []
     for iteration in range(REPEAT + 1):
         try:
@@ -422,7 +315,7 @@ def reference_plan(suite, cases):
     for name, case in cases.items():
         commands = dict.fromkeys(CLI, case.args)
         commands.update(native(suite, name, case.args[-1]))
-        if (suite, name) == ("defaults", "prompt8.direct") and set(commands) != set(PINS) | {"polars"}:
+        if (suite, name) == ("defaults", "prompt8.direct") and set(commands) != set(PINS):
             raise ValueError("incomplete direct field controls")
         for tool, args in commands.items():
             yield name, tool, args
@@ -439,8 +332,6 @@ def check_references(path, suite, cases, common):
             raise ValueError(f"{suite}: duplicate or unexpected reference {key}")
         answer = cases[name].expected
         kind = "same-cli" if tool in CLI else "native"
-        if tool == "qsv":
-            kind, answer = "native-framing", native_output(suite, name, answer)
         correct = dict(common[name], program=tool, kind=kind, args=expected.pop(key),
                        expected_sha256=queries.digest(answer), status=row["status"])
         if row["status"] == "verified" and suite != "group-stats":
@@ -502,13 +393,8 @@ def prepare(candidate, previous, cache):
         raise ValueError("candidate and previous binaries must differ")
     if any(not row["version"].startswith("rjaq ") for row in identities.values()):
         raise ValueError("expected rjaq candidate and previous executables")
-    for package, version in (("duckdb", CONVERTER), ("polars", "2.2.0"), ("polars-runtime-32", "2.2.0")):
-        if importlib.metadata.version(package) != version:
-            raise ValueError(f"expected {package}=={version}")
-    runtime = importlib.metadata.distribution("polars-runtime-32")
-    programs["polars"] = Path(runtime.locate_file("_polars_runtime_32/_polars_runtime.abi3.so")).resolve()
-    verify(programs["polars"], POLARS)
-    identities["polars"] = dict(version="2.2.0", binary_sha256=POLARS)
+    if importlib.metadata.version("duckdb") != CONVERTER:
+        raise ValueError(f"expected duckdb=={CONVERTER}")
     for name, pin in PINS.items():
         programs[name] = acquire(cache, name, pin)
         identities[name] = dict(source=pin[0], archive_sha256=pin[1], binary_sha256=pin[-1])

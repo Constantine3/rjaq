@@ -4,12 +4,12 @@
 
 [English](guide.md) | 简体中文
 
-[项目首页](../README.zh-CN.md) · [开发指南](development.zh-CN.md) · [脚本升级](scripting.zh-CN.md) · [路线图](roadmap.zh-CN.md) · [AI 基准](ai-benchmarks.zh-CN.md)
+[项目首页](../README.zh-CN.md) · [开发指南](development.md) · [脚本升级](scripting.md) · [路线图](roadmap.md) · [AI 基准](ai-benchmarks.md)
 
-项目的[兼容性要求](compatibility.zh-CN.md#jq-兼容原则)是功能和语法 100% 兼容 jq，目前仍有差异。
+项目的[兼容性要求](compatibility.md#jq-compatibility-policy)是功能和语法 100% 兼容 jq，目前仍有差异。
 在管道里替换 jq 前，请用有代表性的输入执行相同过滤器，对比输出、诊断和退出码。
-若流程依赖具体字节，请参照[脚本升级指南](scripting.zh-CN.md)检查。
-报告[疑似上游缺陷](compatibility.zh-CN.md#上游缺陷)时请附最小安全样例。
+若流程依赖具体字节，请参照[脚本升级指南](scripting.md)检查。
+报告[疑似上游缺陷](compatibility.md#upstream-bugs)时请附最小安全样例。
 
 ## 安装
 
@@ -34,7 +34,7 @@ rjaq --version
 
 [rjaq 0.19.0](https://github.com/Constantine3/rjaq/releases/tag/v0.19.0) 提供静态链接的
 Linux x86-64 二进制文件和 SHA-256 校验文件。请在空目录执行以下命令。
-运行时无需编译 Rattle。如需从源码构建，请参阅[开发指南](development.zh-CN.md#构建)。
+运行时无需编译 Rattle。如需从源码构建，请参阅[开发指南](development.md#build)。
 
 ```sh
 url=https://github.com/Constantine3/rjaq/releases/download/v0.19.0
@@ -63,7 +63,7 @@ echo '{"prices":[2,3,5]}' | rjaq -c '.prices[] *= 2'
 
 ## 构建
 
-[从源码构建 rjaq，或使用 CI 的预构建编译器](development.zh-CN.md#构建)。
+[从源码构建 rjaq，或使用 CI 的预构建编译器](development.md#build)。
 
 ## 用法
 
@@ -119,7 +119,7 @@ printf '%s\n' "$row" | rjaq -c 'tocsv | ., (fromcsv | [., map(type)])'
 对这行 TSV 数据，rjaq 将 `-042` 读成数字 `-42`，jaq 3.2.0
 则保留字符串 `"-042"`。两者写出的 TSV 字节相同。
 
-[`--max-row-bytes N`](scripting.zh-CN.md#限制-csv-或-tsv-单条记录的大小) 在读取时逐条限制 CSV 或 TSV 记录的大小，按原始字节计数，不含末尾的 LF 或 CRLF。默认不限。
+[`--max-row-bytes N`](scripting.md#limit-the-size-of-a-csv-or-tsv-record) 在读取时逐条限制 CSV 或 TSV 记录的大小，按原始字节计数，不含末尾的 LF 或 CRLF。默认不限。
 
 ### 构造 XML 文档类型声明
 
@@ -142,7 +142,7 @@ printf '%s\n' '{"doctype":{"name":"x","external":"PUBLIC \"One two\" \"three.dtd
 ### 查询可执行文件支持的选项
 
 从 0.18.0 起，可单独运行以下命令查询长选项。0.17.0 发行版不支持该选项。
-版本号相同的构建可能支持不同的选项，旧版处理方式见[脚本升级指南](scripting.zh-CN.md)。
+版本号相同的构建可能支持不同的选项，旧版处理方式见[脚本升级指南](scripting.md)。
 
 ```sh
 rjaq --capabilities
@@ -217,7 +217,7 @@ rjaq --explain -s --max-group-bytes 4194304 'group_by(.id) | map(length)'
 缺少参数、带正负号、带小数点或超出范围都会在读取输入前返回状态码 2。
 该选项没有短写形式。省略该选项或指定 `--threads 1` 时仍串行执行。
 
-把 `candidate` 设为[已校验的可执行文件](scripting.zh-CN.md#在运行脚本前查询选项)路径。
+把 `candidate` 设为[已校验的可执行文件](scripting.md#discover-an-option-before-running-a-script)路径。
 在仓库根目录先查看计划，再提取轨迹 ID。
 
 ```sh
@@ -245,7 +245,7 @@ rjaq --explain -s --max-group-bytes 4194304 'group_by(.id) | map(length)'
   和 `RLIMIT_DATA` 中有任一项有限或无法读取时，均按串行处理。若线程启动失败，
   或工作线程的预算不足以处理记录或结果，调用线程会从首条未提交的记录开始串行处理，保持输出和报错顺序。
 
-使用工作线程可能增加耗时和内存占用。启用前请先查看[实测结果](ai-benchmarks.zh-CN.md#请求-json-工作线程)。
+使用工作线程可能增加耗时和内存占用。启用前请先查看[实测结果](ai-benchmarks.md#requesting-json-workers)。
 
 ### 在进程内存受限时启动
 
@@ -436,7 +436,7 @@ d=$(mktemp -d) &&
 使用 `-e` 时，退出码取决于**所有输入中最后输出的值**。最后一个值为 `false`
 或 `null` 时返回 1，其他值返回 0，完全没有输出时返回 4。最后一个文件的内容
 全部被过滤时，之前的输出仍决定退出码。
-参见[原地编辑示例](scripting.zh-CN.md#原地编辑后的退出码)。
+参见[原地编辑示例](scripting.md#exit-status-after-in-place-edits)。
 
 **退出码为 1 或 4 时，文件也可能已成功替换。** 使用 `-o FILE` 时，
 最后输出的 `false` 或 `null` 会写入目标文件，完全没有输出则会清空目标文件。
@@ -463,7 +463,7 @@ printf '%s\n' '"雪"' | rjaq --ascii-output -r .
 不加 `-a` 时，`--raw-output0` 输出不带引号的字符串并以 `0x00` 分隔字节结尾，
 遇到解码后含有 NUL 的字符串会报错。由于 shell 变量无法保存 NUL 字节，请将二进制输出
 写入文件，并在读取字节前先检查 `rjaq` 的退出码。
-详见 [NUL 分隔输出](scripting.zh-CN.md#nul-分隔输出)。
+详见 [NUL 分隔输出](scripting.md#nul-delimited-output)。
 
 ### 脚本调用选项
 
@@ -478,10 +478,10 @@ rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
 # ["worker",3,false,{"ok":true}]
 ```
 
-- 为方便移植，请在[绑定参数](scripting.zh-CN.md#重复绑定参数名)时使用不同的名称。
+- 为方便移植，请在[绑定参数](scripting.md#repeated-argument-names)时使用不同的名称。
 - 将 `--json-errors` 放在最前面，后续选项出错时就能获得
-  [结构化诊断](scripting.zh-CN.md#输出缓冲与诊断)。
-- 要[同时读取标准输入和文件](scripting.zh-CN.md#标准输入与单独的短横线)，
+  [结构化诊断](scripting.md#output-buffering-and-diagnostics)。
+- 要[同时读取标准输入和文件](scripting.md#standard-input-and-a-lone-dash)，
   请明确指定 `/dev/stdin`。
 
 ## 智能体执行轨迹与模型上下文日志
@@ -528,11 +528,11 @@ rjaq 会自动跳过无关值，仍会校验整条记录。支持带引号的键
 重复键取最后一次出现的值。`.messages[0].content | length` 这类管道也可使用该优化。
 动态下标和常规更新表达式沿用通用解析。直接输出的子树仍需放进内存。
 
-给[固定字段设置默认值](ai-benchmarks.zh-CN.md#带默认值的固定字段)时，
+给[固定字段设置默认值](ai-benchmarks.md#fixed-fields-with-defaults)时，
 如果字段缺失或值为 `null` 或 `false`，`.usage.total_tokens // 0` 返回零。
 用 `.usage.total_tokens // empty` 可以跳过这些结果。当 `//` 位于最外层、
 路径只含非可选对象键，且右侧是标量字面量或内置的 `empty` 时，
-rjaq 0.15.0 可以跳过无关数据。从 0.18.0 起，这类路径还可以包含[固定的非负数组下标](ai-benchmarks.zh-CN.md#带默认值的下标路径)。
+rjaq 0.15.0 可以跳过无关数据。从 0.18.0 起，这类路径还可以包含[固定的非负数组下标](ai-benchmarks.md#indexed-paths-with-defaults)。
 例如，`.messages[0].usage.total_tokens // 0` 会跳过消息正文，仍会检查它的语法。
 负下标、可选查找、动态下标和切片不适用这条规则。
 如果右侧是 `.tail.num` 这类能访问原记录的表达式，读取器会保留整条记录。
@@ -603,7 +603,7 @@ printf '%s\n' '[{"id":1},0,[],{},{"id":2}]' | \
 第二条查询逐条重建记录，内存需要能容纳单条记录。`1 | truncate_stream(inputs)`
 只保留深度大于一的路径，再去掉第一个分量。因此它会跳过数组里的标量和空容器，
 也会跳过外层数组的结束事件。用 `first(...)` 包裹整个过滤器，可以在重建第一条
-完整记录后停止。稀疏数组和不完整输入的处理方式见[流式过滤器的限制](compatibility.zh-CN.md#流式过滤器)。
+完整记录后停止。稀疏数组和不完整输入的处理方式见[流式过滤器的限制](compatibility.md#stream-filters)。
 
 ### JSON 文本序列
 
@@ -638,7 +638,7 @@ printf '\036[{"id":3},{"id":77,}]\n\036[{"ok":1}]\n' |
 普通模式需要在内存中容纳当前值，`-s` 会收集整个文件。处理超长字符串时，
 用 `--stream` 选择路径或计算长度。顶层数字后请保留换行符，避免数字被当作截断值丢弃。
 原始字符串输出不加 RS。其他输入输出格式及分组内存限制不支持序列模式。
-详见[兼容性说明](compatibility.zh-CN.md#json-文本序列)。
+详见[兼容性说明](compatibility.md#json-text-sequences)。
 
 ### 流中查找相等值
 
@@ -716,8 +716,8 @@ printf '%s\n' '{"tokens":2}' '{}' '{"tokens":false}' '{"tokens":3}' |
 # 5
 ```
 
-[单层字段求和](ai-benchmarks.zh-CN.md#对可选计数器求和)只需保留当前记录和累加器。
-从 0.18.0 起，也可以用同样的方式处理[嵌套计数器](ai-benchmarks.zh-CN.md#对嵌套计数器求和)。
+[单层字段求和](ai-benchmarks.md#summing-optional-counters)只需保留当前记录和累加器。
+从 0.18.0 起，也可以用同样的方式处理[嵌套计数器](ai-benchmarks.md#summing-nested-counters)。
 
 ```sh
 printf '%s\n' '{"usage":{"total_tokens":2}}' '{}' '{"usage":{"total_tokens":0}}' |
@@ -800,7 +800,7 @@ rjaq -cs --max-groups 10000 -f examples/ai/trace-latest.jq examples/ai/trace.jso
 
 `--max-groups` 限制每个文件首个流式分组表的不同键数量。新键超出上限时，
 程序以状态码 5 退出，不输出该文件的部分汇总。
-[分组示例](grouping.zh-CN.md#乱序轨迹和分组上限)涵盖重试、Token 用量、OpenTelemetry 和 MCP。
+[分组示例](grouping.md#out-of-order-traces-and-group-limits)涵盖重试、Token 用量、OpenTelemetry 和 MCP。
 
 ### 按字节限制分组缓冲区
 
@@ -812,8 +812,8 @@ rjaq -cs --max-group-bytes 4194304 --group-stats -f examples/ai/trace-latest.jq 
 ```
 
 溢写文件未经加密。用 `--spill-dir DIR` 指定存放位置，或用 `--no-spill` 在需要溢写时
-以状态码 5 退出。另见[预算的覆盖范围](grouping.zh-CN.md#按字节限制分组缓冲区)和
-[统计字段说明](grouping.zh-CN.md#解读分组统计)。
+以状态码 5 退出。另见[预算的覆盖范围](grouping.md#budget-the-grouping-buffer)和
+[统计字段说明](grouping.md#read-group-statistics)。
 
 ### 为什么这些查询更快
 
@@ -830,62 +830,62 @@ rjaq -cs --max-group-bytes 4194304 --group-stats -f examples/ai/trace-latest.jq 
 
 对 `select(.status == "error") | .call_id`，rjaq 只编译一次筛选条件和固定投影，
 正常记录跳过通用求值器，发生类型错误时重放当前记录以保留准确的诊断。
-跳过的字段仍会接受语法检查。[0.15.0](ai-benchmarks.zh-CN.md#select-中的嵌套字段)
+跳过的字段仍会接受语法检查。[0.15.0](ai-benchmarks.md#nested-fields-in-select)
 执行 `select(.ok) | .usage.total` 时，可以跳过 `usage` 中与目标字段同级的大字段。
 直接请求 `.usage` 仍会保留整个对象。
 
 ## 原生 Rattle 要求
 
-[提交前检查解释器和原生测试使用的方言](development.zh-CN.md#原生-rattle-要求)。
+[提交前检查解释器和原生测试使用的方言](development.md#native-rattle-requirements)。
 
 ## Rattle 形式化验证
 
-[运行证明检查，核对可执行文件与验证产物是否一致](development.zh-CN.md#rattle-形式化验证)。
+[运行证明检查，核对可执行文件与验证产物是否一致](development.md#formal-verification-with-rattle)。
 
 ### 已验证的合约示例
 
-[按模块查看已验证的性质](development.zh-CN.md#已验证的合约示例)。
+[按模块查看已验证的性质](development.md#examples-of-checked-contracts)。
 
 ### 证明的适用范围
 
-[了解证明依赖的假设和未覆盖的情形](development.zh-CN.md#证明的适用范围)。
+[了解证明依赖的假设和未覆盖的情形](development.md#limits-of-the-proofs)。
 
 ## 测试
 
-[运行原生和命令行测试，或与 jq 和 jaq 对照结果](development.zh-CN.md#测试)。
+[运行原生和命令行测试，或与 jq 和 jaq 对照结果](development.md#tests)。
 
 ### 对比两个本地构建
 
-[离线核对升级结果并重放失败用例](development.zh-CN.md#对比两个本地构建)。
+[离线核对升级结果并重放失败用例](development.md#compare-two-local-builds)。
 
 #### 结构化事件
 
-[指定哪些构建必须支持预检和选项发现](development.zh-CN.md#结构化事件)。
+[指定哪些构建必须支持预检和选项发现](development.md#structured-events)。
 
 ### 拉取请求检查
 
-[在本地重现 CI 任务并排查失败原因](development.zh-CN.md#拉取请求检查)。
+[在本地重现 CI 任务并排查失败原因](development.md#pull-request-checks)。
 
 ### 离线通用查询基准
 
-[测量通用查询并核验已保存的报告](development.zh-CN.md#离线通用查询基准)。
+[测量通用查询并核验已保存的报告](development.md#offline-general-queries)。
 
 ### 比较过滤器的不同写法
 
-[用相同输入比较等价过滤器的不同写法](development.zh-CN.md#比较过滤器的不同写法)。
+[用相同输入比较等价过滤器的不同写法](development.md#comparing-filter-spellings)。
 
 ### 本地验证与基准测试
 
-[核对发布条件并排查内存增长](development.zh-CN.md#本地验证与基准测试)。
+[核对发布条件并排查内存增长](development.md#local-verification-and-benchmarks)。
 
 ## Linux 发布演练
 
-请按 [Linux 发布手册](releasing.zh-CN.md)完成本地验证、安装检查和发布。
-[发布 CI](release-ci.zh-CN.md) 会自动验证冻结分支。
+请按 [Linux 发布手册](releasing.md)完成本地验证、安装检查和发布。
+[发布 CI](release-ci.md) 会自动验证冻结分支。
 
 ## 适用范围
 
-[格式兼容性](compatibility.zh-CN.md)举例说明了 rjaq 如何处理指定版本的 jaq 会拆分、
+[格式兼容性](compatibility.md)举例说明了 rjaq 如何处理指定版本的 jaq 会拆分、
 改变或无法读回的 XJON、YAML、TOML 和 XML 数据。YAML 部分还介绍了末尾换行、
 长键和多文档中锚点的作用域。
 

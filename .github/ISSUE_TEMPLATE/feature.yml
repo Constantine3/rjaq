@@ -5,9 +5,9 @@ body:
     attributes:
       value: |
         **Use English only for titles, descriptions, comments, reviews, replies, and follow-ups.**
-        Check the [roadmap](https://github.com/Constantine3/rjaq/blob/main/docs/roadmap.md) or the [roadmap in Simplified Chinese](https://github.com/Constantine3/rjaq/blob/main/docs/roadmap.zh-CN.md) for related work.
+        Check the [roadmap](https://github.com/Constantine3/rjaq/blob/main/docs/roadmap.md) for related work.
         Use synthetic examples with no credentials, private prompts, identifiers or local paths.
-        Report suspected security issues privately. See [SECURITY.md](https://github.com/Constantine3/rjaq/blob/main/SECURITY.md) or the [policy in Simplified Chinese](https://github.com/Constantine3/rjaq/blob/main/SECURITY.zh-CN.md).
+        Report suspected security issues privately. See [SECURITY.md](https://github.com/Constantine3/rjaq/blob/main/SECURITY.md).
 
   - type: textarea
     id: problem

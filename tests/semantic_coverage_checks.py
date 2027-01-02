@@ -102,9 +102,7 @@ class Bindings(unittest.TestCase):
         rate = f"{count}/{total} ({count / total:.2%})"
         for name, label in [
             ("roadmap.md", "[Proof coverage of the model](semantics.md) is "),
-            ("roadmap.zh-CN.md", "[模型证明覆盖率](semantics.zh-CN.md)为 "),
             ("semantics.md", "Proof coverage of the model is "),
-            ("semantics.zh-CN.md", "模型证明覆盖率为 "),
         ]:
             with self.subTest(document=name):
                 doc = (ROOT / "docs" / name).read_text(encoding="utf-8")

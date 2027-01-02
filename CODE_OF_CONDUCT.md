@@ -2,8 +2,6 @@
 
 <a name="rjaq-社区行为准则"></a>
 
-English | [简体中文](CODE_OF_CONDUCT.zh-CN.md)
-
 Everyone participating in rjaq issues, reviews and other project spaces
 should be able to ask questions and disagree respectfully. Welcome newcomers,
 explain trade-offs and focus criticism on the change. English and Chinese

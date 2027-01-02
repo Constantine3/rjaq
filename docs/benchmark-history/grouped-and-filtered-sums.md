@@ -1,7 +1,5 @@
 # Grouped and filtered sums
 
-English | [简体中文](grouped-and-filtered-sums.zh-CN.md)
-
 [Benchmark history](../ai-benchmarks.md)
 
 ## Grouped sums with a fixed object path

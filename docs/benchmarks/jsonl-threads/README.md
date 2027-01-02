@@ -1,6 +1,6 @@
 # JSON worker requests on the public CLI
 
-English | [简体中文](README.zh-CN.md) · [Guide](../../guide.md#request-workers-for-one-json-file) · [All medians](summary.tsv) · [Other tools](peers/comparison.md)
+[Guide](../../guide.md#request-workers-for-one-json-file) · [All medians](summary.tsv) · [Other tools](peers/comparison.md)
 
 On 2026-12-31, extracting a field from a file finished sooner with four workers.
 The first complete result arrived later and peak memory grew. With a selective

@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import survey
-from stable_evidence import ASSET, MANIFEST, sha
+from stable_evidence import ASSET, MANIFEST, PRE_BETA, sha
 from stable_evidence_checks import fixture
 from survey_cases import cases
 from survey_tools import SAME, inventory, resolve, validate
@@ -63,16 +63,33 @@ class Adapters(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.old, self.formula = release_pair(self.root)
-        self.plan = inventory(self.old, self.formula, {}, self.root)
+        self.plan = inventory(self.old, self.formula, self.root)
 
     def test_independent_local_receipts(self):
-        self.assertEqual(len(SAME), 8)
-        self.assertEqual(self.plan["tools"]["yq"]["group"], "native")
+        self.assertEqual(set(SAME), {"rjaq-before", "rjaq-after", "jq", "jaq", "gojq", "qj", "sjq"})
+        self.assertEqual(self.plan["tools"]["duckdb"]["group"], "native")
         with self.assertRaisesRegex(ValueError, "formula"):
-            inventory(self.old, self.formula.replace(b"1.2.2", b"1.2.4"), {}, self.root)
+            inventory(self.old, self.formula.replace(b"1.2.2", b"1.2.4"), self.root)
         self.old["release"]["prerelease"] = True
         with self.assertRaisesRegex(ValueError, "stable"):
-            inventory(self.old, self.formula, {}, self.root)
+            inventory(self.old, self.formula, self.root)
+
+    def test_inactive_comparison_requires_exact_release_receipt_and_formula(self):
+        source = self.root / "docs" / MANIFEST
+        prior = self.root / "docs" / PRE_BETA / "stable.json"
+        prior.parent.mkdir()
+        header = json.loads(source.read_bytes())
+        formula = self.root / "Formula/rjaq.rb"
+        header["formula_sha256"] = sha(formula.read_bytes())
+        prior.write_text(json.dumps(header))
+        source.unlink()
+        with self.assertRaisesRegex(ValueError, "changed historical release"):
+            inventory(self.old, self.formula, self.root)
+        with patch("survey_tools.PRE_BETA_SHA", sha(prior.read_bytes())):
+            self.assertEqual(inventory(self.old, self.formula, self.root), self.plan)
+            formula.write_bytes(formula.read_bytes() + b" ")
+            with self.assertRaisesRegex(ValueError, "matching release receipt"):
+                inventory(self.old, self.formula, self.root)
 
     def test_release_order_and_identity(self):
         for value in ("0", "2024-1-01T05:00:00Z", "2024-02-30T05:00:00Z",
@@ -80,18 +97,23 @@ class Adapters(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 old = deepcopy(self.old)
                 old["release"]["published_at"] = value
-                inventory(old, self.formula, {}, self.root)
+                inventory(old, self.formula, self.root)
         for field in ("version", "build", "sha256"):
             plan = deepcopy(self.plan)
             plan["tools"]["rjaq-before"]["identity"][field] = plan["tools"]["rjaq-after"]["identity"][field]
             with self.subTest(field=field), self.assertRaisesRegex(ValueError, "distinct release " + field):
                 validate(plan)
 
-    def test_native_extension_and_contract(self):
-        native = deepcopy(self.plan["tools"]["yq"])
-        native["queries"]["empty"]["file"] = dict(reason="different", evidence="emits an empty array")
-        plan = inventory(self.old, self.formula, {"new-reader": native}, self.root)
+    def test_only_reviewed_tools_and_commands(self):
+        plan = deepcopy(self.plan)
+        native = plan["tools"]["duckdb"]
         self.assertNotIn(str(self.root), json.dumps(plan))
+        self.assertIn("read_ndjson_objects('{input}')", native["queries"]["empty"]["file"]["argv"][-1])
+        self.assertIn("read_ndjson_objects('/dev/stdin')", native["queries"]["empty"]["pipe"]["argv"][-1])
+        plan["tools"]["new-reader"] = native
+        with self.assertRaisesRegex(ValueError, "unexpected comparison tools"):
+            validate(plan)
+        del plan["tools"]["new-reader"]
         for bad in ({"argv": "-c ."}, {"argv": [False]}, {"argv": ["/private/input"]},
                     {"argv": ["--file", "no placeholder"]}, {"reason": "unsupported"}):
             native["queries"]["empty"]["file"] = bad
@@ -124,9 +146,9 @@ class Adapters(unittest.TestCase):
         self.assertEqual(resolve("jq", ident, files, self.root)[1], "failed")
 
     def test_interleaved_repeats_and_late_regression(self):
-        tools = {n: self.plan["tools"][n] for n in ("jq", "jaq", "yq")}
+        tools = {n: self.plan["tools"][n] for n in ("jq", "jaq", "duckdb")}
         programs = {n: ([n], None, None) for n in tools}
-        programs["yq"] = (None, "unavailable", "not mapped")
+        programs["duckdb"] = (None, "unavailable", "not mapped")
         calls = []
 
         def fake(cmd, *_):

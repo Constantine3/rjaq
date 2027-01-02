@@ -10,7 +10,7 @@ import zipfile
 
 from merge_queue import api
 from release import check_formula, formula_fields, version
-from release_ci import ASSET, PAPERS, REPO, check_paper_archive, git, published
+from release_ci import ASSET, REPO, git, published
 from stable_evidence import digest, read_json, require, sha
 
 
@@ -43,9 +43,7 @@ def public(tag, directory):
     published(latest, tag, checksum)
     receipt = {key: latest[key] for key in ("draft", "prerelease", "tag_name", "published_at")}
     receipt.update(revision=revision, assets=[])
-    # Older releases predate the paper. Consult the tag, not a moving checkout.
-    papers = PAPERS if git("ls-tree", revision, "--", "paper") else ()
-    for name in (ASSET, "SHA256SUMS", "verification.zip", *papers):
+    for name in (ASSET, "SHA256SUMS", "verification.zip"):
         row, = (a for a in latest["assets"] if a["name"] == name)
         url = f"https://github.com/{REPO}/releases/download/{tag}/{name}"
         require(row["browser_download_url"] == url and row["state"] == "uploaded", f"Unexpected {name}")
@@ -55,11 +53,6 @@ def public(tag, directory):
                         "--max-time", "300", "--retry", "3", "--output", target, url], check=True)
         raw = target.read_bytes()
         require("sha256:" + sha(raw) == row["digest"], f"Public {name} digest mismatch")
-        if name in papers:
-            require(raw.startswith(b"%PDF-") and raw.rstrip().endswith(b"%%EOF"), f"Invalid public {name}")
-    if papers:
-        check_paper_archive(directory / "verification.zip", tag, git("rev-parse", f"{revision}^{{tree}}"),
-                            {name: sha((directory / name).read_bytes()) for name in papers})
     require((directory / "SHA256SUMS").read_bytes() == f"{checksum}  {ASSET}\n".encode(),
             "Published checksum list differs from the formula")
     (directory / ASSET).chmod(0o700)

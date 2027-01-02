@@ -1,7 +1,5 @@
 # Paths, defaults and projections
 
-English | [简体中文](paths-and-projections.zh-CN.md)
-
 [Benchmark history](../ai-benchmarks.md)
 
 ## Indexed paths with defaults

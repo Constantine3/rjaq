@@ -1,7 +1,5 @@
 # Translation glossary
 
-English | [简体中文](translation-glossary.zh-CN.md)
-
 Use these terms consistently in both languages. Keep option names, code and program output literal. Translate surrounding prose and preserve constraints.
 
 | English | 简体中文 |

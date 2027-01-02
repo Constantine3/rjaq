@@ -1,8 +1,6 @@
-"""Compare reviewed changelog snapshots from a trusted checkout.
+"""Check that pending entries survive a merge or move into a new release.
 
-Only new releases can account for entries leaving the pending section. Inline
-code shared by the two translations can distinguish otherwise similar entries,
-but many entries have no unique code. Surface uncertain rewrites for review.
+Reserve complete matches first. Surface uncertain rewrites for review.
 """
 
 from collections import Counter
@@ -10,15 +8,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from itertools import groupby
-import json
 import re
 
 import doc_pairs
-import doc_reviews
 
 
-PAGES = {"CHANGELOG.md": "Unreleased", "CHANGELOG.zh-CN.md": "尚未发布"}
-REVIEW = "CHANGELOG.i18n.json"
+PAGE = "CHANGELOG.md"
 RELEASE = re.compile(r"\[(v\d+\.\d+\.\d+)\]\(https://github\.com/Constantine3/rjaq/releases/tag/\1\)"
                      r" · \d{4}-\d{2}-\d{2}")
 
@@ -78,62 +73,41 @@ def entries(section):
         yield Entry(text, tuple(words), code)
 
 
-def snapshot(label, files, pairs):
+def snapshot(label, files):
     try:
-        for path in (*PAGES, REVIEW):
-            if not isinstance(files, Mapping) or not isinstance(files.get(path), bytes):
-                raise ValueError(f"expected bytes for {path}")
-        pages = {}
-        for path in PAGES:
-            text = files[path].decode().replace("\r\n", "\n")
-            if "\r" in text:
-                raise ValueError(f"{path} has a bare CR")
-            pages[path] = list(doc_pairs.parse_sections(path, text))
-        sections = doc_pairs.check_pairs(pages, pairs)["CHANGELOG"]
-        doc_reviews.verify_text(files[REVIEW].decode(), doc_reviews.records(sections))
-        return group_entries(sections)
+        if not isinstance(files, Mapping) or not isinstance(files.get(PAGE), bytes):
+            raise ValueError(f"expected bytes for {PAGE}")
+        text = files[PAGE].decode().replace("\r\n", "\n")
+        if "\r" in text:
+            raise ValueError(f"{PAGE} has a bare CR")
+        groups = {}
+        key = None
+        for part in doc_pairs.parse_sections(PAGE, text):
+            if part.level <= 2:
+                key = None
+            if part.heading == "Unreleased":
+                if part.level != 2:
+                    raise ValueError("expected pending heading at level two")
+                key = "pending"
+            elif part.level == 2 and (match := RELEASE.fullmatch(part.heading)):
+                key = match[1]
+            if key:
+                if part.level == 2:
+                    if key in groups:
+                        raise ValueError(f"duplicate section {key}")
+                    groups[key] = []
+                groups[key].extend(entries(part))
+        if "pending" not in groups:
+            raise ValueError("missing pending section")
+        return groups
     except (ValueError, OSError, RecursionError) as error:
         raise ValueError(f"{label}: {error}") from error
 
 
-def group_entries(sections):
-    # Key releases by tag, so editing an old date cannot promote old text.
-    groups = {}
-    key = None
-    for en, zh in sections:
-        if en.level <= 2:
-            key = None
-        if en.heading == PAGES["CHANGELOG.md"] or zh.heading == PAGES["CHANGELOG.zh-CN.md"]:
-            if en.level != 2 or (en.heading, zh.heading) != tuple(PAGES.values()):
-                raise ValueError("expected paired pending headings at level two")
-            key = "pending"
-        elif en.level == 2 and (match := RELEASE.fullmatch(en.heading)):
-            key = match[1]
-        if key:
-            if en.level == 2:
-                if key in groups:
-                    raise ValueError(f"duplicate section {key}")
-                groups[key] = []
-            groups[key].extend(zip(entries(en), entries(zh), strict=True))
-    if "pending" not in groups:
-        raise ValueError("missing pending section")
-    return groups
-
-
 def compare(base, candidate):
-    """Take two repo-relative path -> bytes mappings. Return JSON-ready findings.
-
-    Require the two changelog pages and their original review file. Raise
-    ValueError for invalid inputs. Do not load rules or programs from either
-    mapping. Loss describes missing identifiers and wording. Reviewers
-    decide whether a change was intentional.
-    """
-    pairs = {}
-    for en in json.loads(doc_pairs.INVENTORY.read_text(encoding="utf-8"))["required"]:
-        zh = en.removesuffix(".md") + ".zh-CN.md"
-        pairs[en], pairs[zh] = zh, en
-    before = snapshot("base", base, pairs)
-    after = snapshot("candidate", candidate, pairs)
+    """Compare English entries, even when the earlier tree also had translations."""
+    before = snapshot("base", base)
+    after = snapshot("candidate", candidate)
     eligible = after["pending"].copy()
     for tag, rows in after.items():
         if tag not in before:
@@ -142,51 +116,38 @@ def compare(base, candidate):
 
 
 def compare_entries(pending, eligible):
-    # Reserve complete bilingual matches first. A single occurrence must not
-    # discharge two entries, even when their inline code is identical.
     remaining = Counter(eligible)
     missing = []
-    for index, pair in enumerate(pending, 1):
-        if remaining[pair]:
-            remaining[pair] -= 1
+    for index, old in enumerate(pending, 1):
+        if remaining[old]:
+            remaining[old] -= 1
         else:
-            missing.append((index, pair))
+            missing.append((index, old))
 
     available = list(remaining.elements())
-    counts = Counter(code for en, zh in pending for code in set(en.code + zh.code))
+    counts = Counter(code for old in pending for code in set(old.code))
     possible = []
-    for index, pair in missing:
-        common = set(pair[0].code).intersection(pair[1].code)
-        markers = {code for code in common if counts[code] == 1}
-        matches = [row for row in available if any(old == new or markers.intersection(new.code)
-                                                   for old, new in zip(pair, row))]
-        possible.append((index, pair, markers, matches))
+    for index, old in missing:
+        markers = {code for code in old.code if counts[code] == 1}
+        matches = [new for new in available if markers.intersection(new.code)]
+        possible.append((index, old, markers, matches))
 
-    # Splitting or combining entries can leave several plausible translations.
-    # Never accept a correction on the strength of a reused candidate.
+    # A correction is safe only if the match is unique in both directions.
     uses = Counter(row for _, _, _, matches in possible for row in matches)
     findings = []
-    for index, pair, markers, matches in possible:
-        for i, (path, language) in enumerate(zip(PAGES, doc_reviews.LANGUAGES)):
-            old = pair[i]
-            if len(matches) == 1 and uses[matches[0]] == 1:
-                new = matches[0][i]
-                if old == new:
-                    continue
-                # Accept local corrections only with a unique bilingual match,
-                # all identifiers intact and substantial surrounding context.
-                if markers and old.correction(new):
-                    continue
-            kind = "review"
-            if not markers:
-                reason = "changed entry without unique shared inline code"
-            elif matches:
-                reason = "partial or ambiguous match for the complete entry"
-            elif any(similarity(old.words, row[i].words) >= 0.5 for row in available):
-                reason = "possible rewrite with changed identifiers"
-            else:
-                kind = "loss"
-                reason = "distinctive inline code and wording absent from pending and new releases"
-            findings.append(dict(kind=kind, path=path, reason=reason, index=index, language=language,
-                                 section=PAGES[path], entry=old.text, markers=sorted(markers)))
-    return sorted(findings, key=lambda row: (row["path"], row["index"]))
+    for index, old, markers, matches in possible:
+        if len(matches) == 1 and uses[matches[0]] == 1 and old.correction(matches[0]):
+            continue
+        kind = "review"
+        if not markers:
+            reason = "changed entry without unique inline code"
+        elif matches:
+            reason = "partial or ambiguous match for the complete entry"
+        elif any(similarity(old.words, row.words) >= 0.5 for row in available):
+            reason = "possible rewrite with changed identifiers"
+        else:
+            kind = "loss"
+            reason = "distinctive inline code and wording absent from pending and new releases"
+        findings.append(dict(kind=kind, path=PAGE, reason=reason, index=index, language="en",
+                             section="Unreleased", entry=old.text, markers=sorted(markers)))
+    return findings

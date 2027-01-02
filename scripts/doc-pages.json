@@ -40,7 +40,6 @@
     "docs/semantics.md",
     "docs/stable-comparison.md",
     "docs/translation-glossary.md",
-    "paper/paper.md",
     "tests/jsonl_order.md",
     "tests/upstream/README.md"
   ],
@@ -50,5 +49,8 @@
     "docs/guide.md": 850,
     "docs/ai-benchmarks.md": 350
   },
-  "pending": {}
+  "bilingual": [
+    "README.md",
+    "docs/guide.md"
+  ]
 }

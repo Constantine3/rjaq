@@ -1,7 +1,5 @@
 # Indexed summaries and selection
 
-English | [简体中文](indexed-summaries-and-selection.zh-CN.md)
-
 [Benchmark history](../ai-benchmarks.md)
 
 ## Scalar defaults in indexed summaries

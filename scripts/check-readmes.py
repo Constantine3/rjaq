@@ -10,8 +10,7 @@ from statistics import median
 import sys
 
 import readme_demo
-from doc_reviews import check_reviews
-from benchmark_charts import REPORT, TOOLS, charts, localized_tables, read_table
+from benchmark_charts import REPORT, TOOLS, charts, read_table
 from doc_pairs import COMMENT, REPOSITORY_BLOB, link_targets, paired_sections, sections, visible_text
 from benchmark_history import check_inventory
 from benchmark_sections import check_sections
@@ -133,11 +132,6 @@ def check_archive(gallery):
             if cell != expected:
                 raise ValueError(f"{REPORT} historical {name} / {tool} differs from {archive}")
 
-    translation = REPORT.with_suffix(".zh-CN.md").read_text(encoding="utf-8")
-    if "<!-- release-benchmark:" in translation or digest not in translation:
-        raise ValueError("Keep the historical digest in both languages and the single marker in English")
-    localized_tables()
-
 
 def check_development_links(pairs):
     """Keep existing bookmarks useful even when both translations change together."""
@@ -162,7 +156,7 @@ def check_development_links(pairs):
         entries = anchors(guide)
         for route in moved:
             fragment = route[language]
-            target = f"development{suffix}.md#{fragment}"
+            target = f"development.md#{route[0]}"
             if fragment not in entries or not any(
                 not kind and label.strip() and url == target
                 for kind, label, url in link_targets(visible_text(guide[entries[fragment]].prose))
@@ -181,38 +175,23 @@ def check_discussion_template(path, source, intro=None):
 
 def check_community():
     """Check GitHub's default files as well as the links used in the PR editor."""
-    from doc_pairs import anchors, sections, switch_label
+    from doc_pairs import anchors
 
     blob = REPOSITORY_BLOB + "main/"
     private = "https://github.com/Constantine3/rjaq/security/advisories/new"
-    for page, fragment in (("CODE_OF_CONDUCT.md", "rjaq-社区行为准则"), ("SECURITY.md", "安全问题报告")):
-        if fragment not in anchors(sections(page)):
-            raise ValueError(f"{page} must retain #{fragment}")
-    for stem in ("CODE_OF_CONDUCT", "SECURITY", ".github/PULL_REQUEST_TEMPLATE"):
-        template = stem.startswith(".github/")
-        for suffix, other in ((".md", ".zh-CN.md"), (".zh-CN.md", ".md")):
-            path = Path(stem + suffix)
-            label = switch_label(path.as_posix())
-            source = path.read_text(encoding="utf-8")
-            text = visible_text(source)
-            if template and suffix == ".md":
-                check_discussion_template(path, source, source)
-            if template:
-                # Authors also see raw URLs in HTML comments in the PR editor.
-                for comment in re.findall(r"<!--(.*?)-->", source, re.S):
-                    for url in re.findall(r"https://[^\s<>]+", comment):
-                        target, _, fragment = url.removeprefix(blob).partition("#")
-                        if (not url.startswith(blob) or not Path(target).resolve().is_relative_to(Path.cwd())
-                                or not Path(target).is_file() or fragment and fragment not in anchors(sections(target))):
-                            raise ValueError(f"{path} has a broken editor link {url}")
-            links = {(name, url) for kind, name, url in link_targets(text) if not kind}
-            switch = f"{blob if template else ''}{stem}{other}"
-            if (label, switch) not in links:
-                raise ValueError(f"{path} must include [{label}]({switch})")
-            target = private if stem == "SECURITY" else blob + "SECURITY" + suffix
-            if (template or stem == "SECURITY") and not any(url == target for _, url in links):
-                raise ValueError(f"{path} must link to {target}")
-
+    for path, target in ((Path("SECURITY.md"), private),
+                         (Path(".github/PULL_REQUEST_TEMPLATE.md"), blob + "SECURITY.md")):
+        source = path.read_text(encoding="utf-8")
+        if path.name == "PULL_REQUEST_TEMPLATE.md":
+            check_discussion_template(path, source, source)
+            for comment in re.findall(r"<!--(.*?)-->", source, re.S):
+                for url in re.findall(r"https://[^\s<>]+", comment):
+                    page, _, fragment = url.removeprefix(blob).partition("#")
+                    if (not url.startswith(blob) or not Path(page).resolve().is_relative_to(Path.cwd())
+                            or not Path(page).is_file() or fragment and fragment not in anchors(sections(page))):
+                        raise ValueError(f"{path} has a broken editor link {url}")
+        if not any(url == target for kind, _, url in link_targets(visible_text(source)) if not kind):
+            raise ValueError(f"{path} must link to {target}")
     forms = Path(".github/ISSUE_TEMPLATE")
     config = forms / "config.yml"
     source = config.read_text(encoding="utf-8")
@@ -246,10 +225,10 @@ def check_overview_charts():
     ):
         latency = f"benchmark-latency{suffix}.svg"
         workloads = f"benchmark-workloads{suffix}.svg"
-        for page, expected in (
-            (Path(f"README{suffix}.md"), [(heading, f"docs/{latency}")]),
-            (Path(f"docs/stable-comparison{suffix}.md"), [(first, latency), (second, workloads)]),
-        ):
+        pages = [(Path(f"README{suffix}.md"), [(heading, f"docs/{latency}")])]
+        if not suffix:
+            pages.append((Path("docs/stable-comparison.md"), [(first, latency), (second, workloads)]))
+        for page, expected in pages:
             images = []
             for section in sections(page):
                 prose = visible_text(section.prose)
@@ -265,30 +244,29 @@ def check_overview_charts():
 
 
 def check_charts(measured, measurements):
-    # Both localized galleries must be visible, even when the homepage has no chart.
+    # Keep the archived gallery visible even without a homepage chart.
     gallery = set()
     for path, expected in charts():
         gallery.add(path.as_posix())
         if not path.is_file() or path.read_text(encoding="utf-8") != expected:
             raise ValueError(f"Regenerate {path} with python3 scripts/benchmark_charts.py")
 
-    for suffix in ("", ".zh-CN"):
-        report = REPORT.with_suffix(f"{suffix}.md")
-        expected = {Path(name).name for name in gallery if name.endswith(".zh-CN.svg") == bool(suffix)}
-        items = list(sections(report))
-        current = f"stable-comparison{suffix}.md"
-        if len(items) < 2 or not any(not kind and label.strip() and url == current
-                   for kind, label, url in link_targets(visible_text(items[1].prose))):
-            raise ValueError(f"{report} must link the full comparison at {current}")
-        pictures = [url for item in items
-                    for kind, label, url in link_targets(visible_text(item.prose))
-                    if kind == "!" and label.strip() and url.endswith(".svg")]
-        if missing := expected - set(pictures):
-            raise ValueError(f"{report} must link {min(missing)}")
-        if len(pictures) != len(expected):
-            raise ValueError(f"{report} must show each localized chart exactly once")
-        path = Path(f"README{suffix}.md")
-        target = report.as_posix() + ("#历史稳定版" if suffix else "#stable-releases")
+    report = REPORT
+    expected = {Path(name).name for name in gallery}
+    items = list(sections(report))
+    current = "stable-comparison.md"
+    if len(items) < 2 or not any(not kind and label.strip() and url == current
+               for kind, label, url in link_targets(visible_text(items[1].prose))):
+        raise ValueError(f"{report} must link the full comparison at {current}")
+    pictures = [url for item in items
+                for kind, label, url in link_targets(visible_text(item.prose))
+                if kind == "!" and label.strip() and url.endswith(".svg")]
+    if missing := expected - set(pictures):
+        raise ValueError(f"{report} must link {min(missing)}")
+    if len(pictures) != len(expected):
+        raise ValueError(f"{report} must show each chart exactly once")
+    for path in (Path("README.md"), Path("README.zh-CN.md")):
+        target = report.as_posix() + "#stable-releases"
         prose = re.sub(r"```.*?```", "", path.read_text(encoding="utf-8"), flags=re.S)
         for section in re.split(r"^#+ .+$", prose, flags=re.M):
             images = re.findall(r"!\[[^\]]*\]\((docs/[^)]+-benchmarks(?:\.zh-CN)?\.svg)\)", section)
@@ -296,8 +274,8 @@ def check_charts(measured, measurements):
             if not images and not labels:
                 continue
             for image in images:
-                if not image.endswith(f"-benchmarks{suffix}.svg") or image not in gallery:
-                    raise ValueError(f"{path} has an invalid localized chart {image}")
+                if image not in gallery:
+                    raise ValueError(f"{path} has an invalid chart {image}")
             if labels != [measured]:
                 raise ValueError(f"{path} must link the benchmark to the {measured} comparison")
             # A highlighted result should describe one query, even when both
@@ -318,30 +296,19 @@ def check_form_links(form, bases):
     check_discussion_template(form, text, markdown.removeprefix(" " * 8))
     links = [(label, url) for kind, label, url in link_targets(visible_text(markdown)) if not kind]
     for base in bases:
-        localized = [(label, url) for label, url in links if url.startswith(base)]
-        if ([url for _, url in localized] != [base + ".md", base + ".zh-CN.md"]
-                or any(not re.search(r"\w", label)
-                       or label.endswith(" in Simplified Chinese") != url.endswith(".zh-CN.md")
-                       for label, url in localized)):
-            raise ValueError(f"{form} must link each language to its own {base} page")
+        matches = [label for label, url in links if url == base + ".md"]
+        if len(matches) != 1 or not matches[0].strip():
+            raise ValueError(f"{form} must link to {base}.md")
 
 
-def check_notices(sections):
-    quotes = []
-    for english, chinese in sections:
-        for page in (english, chinese):
-            text = COMMENT.sub("", page.prose)
-            quotes.append([line for line in text.splitlines() if line.startswith(">")])
-    if not any(quotes) or quotes[::2] != quotes[1::2]:
-        raise ValueError("Keep the Rattle attribution identical in both third-party notices")
-
-
-def main(refresh=None):
+def main():
     success = True
     try:
-        pairs = paired_sections(report_pending=True)
+        pairs = paired_sections()
         check_development_links(pairs)
-        check_notices(pairs["THIRD_PARTY_NOTICES"])
+        notice = Path("THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+        if "> Rattle\n>\n> Copyright 2026 Anthropic PBC" not in notice:
+            raise ValueError("Keep the Rattle attribution in THIRD_PARTY_NOTICES.md")
     except (OSError, ValueError) as error:
         print(error, file=sys.stderr)
         success = False
@@ -362,9 +329,7 @@ def main(refresh=None):
         return 1
     try:
         readme_demo.main(["--check"])
-        check_reviews(pairs, refresh)
-        if refresh is None:
-            print(f"Checked {len(pairs)} bilingual review files, {sum(map(len, pairs.values()))} sections")
+        print(f"Checked the bilingual README and user guide, {sum(map(len, pairs.values()))} sections")
     except (OSError, ValueError) as error:
         print(error, file=sys.stderr)
         return 1
@@ -374,9 +339,5 @@ def main(refresh=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--refresh", action="append", nargs=2, metavar=("ENGLISH", "CHINESE"),
-                        help="refresh one reviewed pair after all offline checks pass")
-    args = parser.parse_args()
-    if args.refresh and len(args.refresh) != 1:
-        parser.error("specify --refresh only once")
-    sys.exit(main(args.refresh[0] if args.refresh else None))
+    parser.parse_args()
+    sys.exit(main())

@@ -1,6 +1,9 @@
 # Working on rjaq
 
-English | [简体中文](AGENTS.zh-CN.md)
+rjaq is a beta JSON query tool for agents. Prioritize jq compatibility, small
+memory use and predictable output. Keep the verified Rattle build and its
+memory safety checks enabled by default. Maintain existing checks for
+retained code. Pause new semantic proofs while jq behavior is being corrected.
 
 ## 100% jq feature and syntax compatibility
 
@@ -45,7 +48,8 @@ build scripts and external dependencies.
 
 Use English only for issue and pull request titles, descriptions, comments,
 reviews, replies and follow-ups. This includes task claims and status updates.
-Keep repository documentation in English and Simplified Chinese.
+Maintain the README and [user guide](docs/guide.md) in English and Simplified
+Chinese. Write all other repository documentation in English.
 
 ## Write the READMEs for new users
 
@@ -69,19 +73,16 @@ the repository root before committing.
 
 ## Record changes and measurements
 
-Summarize each user-visible improvement, fix and trade-off in both
-[changelog](CHANGELOG.md) files, `CHANGELOG.md` and `CHANGELOG.zh-CN.md`.
-Group pending entries under `Unreleased` and `尚未发布`, then move them
-under the dated release heading when they ship.
+Summarize each user-visible improvement, fix and trade-off under
+[Unreleased](CHANGELOG.md#unreleased). Include migration instructions for
+every breaking change. Move the entries under a dated heading when they ship.
 
-For every benchmark and design review, refresh the
-[workload-specific tool survey](docs/ai-benchmarks.md#choosing-comparison-tools).
-Check current project docs and releases, add relevant alternatives and give
-a dated, reproducible observation and a decision for each. Run every
-applicable tool on every case. Keep failures and exclusions with evidence.
-Separate identical commands from native equivalents. Only compare speeds
-for verified matches. Keep the pinned correctness and upgrade checks intact.
-Required CI must work without fetching any survey tools.
+Limit [comparisons](docs/ai-benchmarks.md#choosing-comparison-tools) to
+jq, jaq, gojq, qj, sjq and DuckDB. Use official jq for compatibility.
+Check the releases and commands for tools relevant to a measurement.
+Separate identical commands from native SQL. Keep failures and exclusions
+visible. Compare speeds only for verified matches. Keep pinned correctness
+and upgrade checks. Required CI must work without fetching comparison tools.
 
 Default to the latest published stable artifacts. Verify rjaq against the
 release and formula. Pin exact tags, revisions, build IDs and digests in
@@ -96,12 +97,11 @@ affected benchmarks on the previous and updated builds. Save the raw
 samples in `docs/benchmarks/`, identify both executables by revision and
 SHA-256, and report regressions alongside improvements. Put full results
 and reproduction steps in [the report](docs/ai-benchmarks.md). Link to
-that section from the changelog entries in both languages.
+that section from the changelog.
 
 Keep the single `<!-- release-benchmark: historical -->` marker in the
 English archive's `Measurement log`, the numbered link on the next line
-and the release asset digest. The Chinese report uses the same raw log.
-Generate its table values from the English report and retain both sets of captions.
+and the release asset digest. Preserve the English captions and archive.
 For new results, verify the run details in
 `docs/benchmarks/stable.json`, the tool identities in `docs/benchmarks/stable-tools.json`
 and the raw samples in `docs/benchmarks/stable.jsonl`. Review the peer
@@ -111,34 +111,18 @@ the sampler's original rows before recording the lowercase SHA-256 of
 `docs/benchmarks/stable.json` followed by one LF in `docs/benchmarks/stable-run.sha256`.
 Keep that review record with the manifest and raw samples. Leave all three absent
 when there is no comparison. Run `python3 scripts/benchmark_charts.py`
-to refresh both reports, their charts and the README benchmark sections.
-Review each changed pair in both languages before refreshing its record.
-For an updated comparison, run
-`python3 scripts/check-readmes.py --refresh docs/stable-comparison.md docs/stable-comparison.zh-CN.md`.
-If the homepage changed, also run
-`python3 scripts/check-readmes.py --refresh README.md README.zh-CN.md`.
-Run `python3 scripts/check-readmes.py` in all cases.
+to refresh the report, charts and README benchmark sections. Review the
+affected documentation and run `python3 scripts/check-readmes.py`.
 Leave the homepage free of performance claims until the published binary and its measurements are verified.
 
 Append reviewed historical files to `scripts/benchmark-history.tsv` with
 their original paths, byte counts and SHA-256 digests. Update the heading
 and link map in `scripts/benchmark-sections.json` for new sections and
-incoming links in both languages. Keep existing files and links intact.
-Preserve the original headings in the overview.
-For each section in `docs/benchmark-history/`, register its English and
-Chinese anchors under `topics` and link to the same raw data from both pages.
+incoming links. Preserve existing files, links and headings in the
+overview. For each section in `docs/benchmark-history/`, register its
+anchor under `topics` and link to the raw data.
 Active comparison files and their review digest are checked separately. Review the
 inventory diff and run `python3 scripts/check-readmes.py` offline.
-
-## Maintain the working paper
-
-When a proof or experiment changes, update the [paper](paper/paper.md) in both languages
-in the same PR. Explain the claim, assumptions and counterexample or data, including
-regressions. Distinguish model results, verified production rules and measurements.
-Run `python3 scripts/paper.py --write`, review the [evidence index](paper/claims.json)
-and both texts, then run `python3 scripts/check-readmes.py --refresh paper/paper.md paper/paper.zh-CN.md`
-and `python3 scripts/paper.py --check`. Follow the [build instructions](docs/semantics.md#maintain-the-working-paper)
-for PDF previews. Keep PDFs out of Git.
 
 ## Version changes
 
@@ -166,7 +150,7 @@ python3 scripts/release.py verify "$tag"
 
 Publish only after verification passes. Follow the
 [release procedure](docs/releasing.md) and attach the
-staged `verification.zip`, `rjaq-paper.pdf` and `rjaq-paper.zh-CN.pdf` to the GitHub release. Copy the archive's SHA-256
+staged `verification.zip` to the GitHub release. Copy the archive's SHA-256
 from the `verification_sha256` field of `release.json` into the release notes.
 
 ## Required before every commit

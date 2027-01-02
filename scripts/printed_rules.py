@@ -11,7 +11,7 @@ from semantic_coverage import require
 
 MANIFEST = "scripts/printed-rules.json"
 CHECKER = "scripts/printed_rules.py"
-PAGES = ("docs/semantics.md", "docs/semantics.zh-CN.md")
+PAGES = ("docs/semantics.md",)
 INPUTS = (MANIFEST, CHECKER, *PAGES)
 
 # Pin only the bibliographic source and the ordered (ID, meaning, issue)
@@ -81,11 +81,8 @@ def counts(sections):
     return {s["id"]: (sum(r["status"] == "direct" for r in s["rows"]), len(s["rows"])) for s in sections}
 
 
-def summary(sections, zh=False):
+def summary(sections):
     lemma, evaluation, law, update = (f"{n}/{total}" for n, total in counts(sections).values())
-    if zh:
-        return (f"直接对应的候选项在引理 3.2 的上下文中占 {lemma}，在表 5 的求值规则中占 {evaluation}，"
-                f"在表 6 的性质中占 {law}，在表 7 的更新规则中占 {update}。各组范围重叠，分别统计。")
     return (f"Candidates for direct correspondence cover {lemma} contexts in Lemma 3.2, "
             f"{evaluation} evaluation rules in Table 5, {law} properties in Table 6 and "
             f"{update} update rules in Table 7. The groups overlap.")
@@ -373,10 +370,10 @@ def computed_index(declarations, native, model, bridge, examples, *, previous=Fa
 
 def review(data, sources, rules, *, previous=False):
     sections = parse(data[MANIFEST])
-    for zh, page in enumerate(PAGES):
+    for page in PAGES:
         lines = data[page].decode().splitlines()
-        prefix = "直接对应的候选项" if zh else "Candidates for direct correspondence"
-        require([line for line in lines if line.startswith(prefix)] == [summary(sections, zh)],
+        prefix = "Candidates for direct correspondence"
+        require([line for line in lines if line.startswith(prefix)] == [summary(sections)],
                 f"stale printed counts in {page}")
     direct = {r["id"]: r for s in sections for r in s["rows"] if r["status"] == "direct"}
     # The original register predates the first Lemma 3.2 proof. Require

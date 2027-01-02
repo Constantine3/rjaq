@@ -5,13 +5,13 @@
 **把长日志留在本地，只把答案交给 AI。**
 
 rjaq 是面向 AI 智能体的 JSON 和 JSONL 命令行工具。智能体运行时可以在本地
-执行 [jq 过滤器](docs/compatibility.zh-CN.md)，核对 token 预算、排查 MCP 调用，或把报错的 span ID 交给另一个智能体。
+执行 [jq 过滤器](docs/compatibility.md)，核对 token 预算、排查 MCP 调用，或把报错的 span ID 交给另一个智能体。
 
-项目要求[**功能和语法 100% 兼容 jq**](docs/compatibility.zh-CN.md#jq-兼容原则)。
-我们单独跟踪[上游缺陷](docs/compatibility.zh-CN.md#上游缺陷)。
-部分脚本的行为仍有差异。切换前请先查看[已知差异](docs/compatibility.zh-CN.md#核查发现)。
+项目要求[**功能和语法 100% 兼容 jq**](docs/compatibility.md#jq-compatibility-policy)。
+我们单独跟踪[上游缺陷](docs/compatibility.md#upstream-bugs)。
+部分脚本的行为仍有差异。切换前请先查看[已知差异](docs/compatibility.md#what-the-audit-found)。
 
-[安装](#安装) · [性能对比](#性能对比) · [示例](#智能体工作流) · [使用指南](docs/guide.zh-CN.md) · [脚本升级](docs/scripting.zh-CN.md)
+[安装](#安装) · [性能对比](#性能对比) · [示例](#智能体工作流) · [使用指南](docs/guide.zh-CN.md) · [脚本升级](docs/scripting.md)
 
 <picture>
   <source media="(max-width: 640px)" srcset="docs/rjaq-demo-narrow.svg">
@@ -50,11 +50,7 @@ rjaq --version
 
 ## 性能对比
 
-从 40,000 条 JSONL 记录提取 `.usage.total_tokens` 时，稳定版 rjaq 返回首条完整结果的延迟中位数为 **0.73 ms**，P95 为 **0.79 ms**（100 次测量）。
-
-![七种命令行工具首条响应和整批耗时的中位数与 P95](docs/benchmark-latency.zh-CN.svg)
-
-2026-12-31 · Linux x86-64 · AMD EPYC · 8 个逻辑 CPU · 文件输入，管道输出，默认缓冲。[完整对比、命令和原始样本](docs/stable-comparison.zh-CN.md)
+[查看性能对比](docs/stable-comparison.md)或查阅[历史测试和原始样本](docs/ai-benchmarks.md#stable-releases)。
 
 ## 智能体工作流
 
@@ -128,8 +124,8 @@ rjaq -c 'select(.status.code == 2) |
 
 [解释器和原生测试](src/) 100% 使用 [Rattle](https://github.com/anthropics/rattle) 编写。
 默认构建会检查内存安全、边界、算术运算和函数合约的证明。
-[开发指南](docs/development.zh-CN.md#rattle-形式化验证)介绍了验证范围，[jq 和 jaq 兼容性指南](docs/compatibility.zh-CN.md)列出了可能影响查询结果的差异。
+[开发指南](docs/development.md#formal-verification-with-rattle)介绍了验证范围，[jq 和 jaq 兼容性指南](docs/compatibility.md)列出了可能影响查询结果的差异。
 
-[论文初稿](paper/paper.zh-CN.md) · [路线图](docs/roadmap.zh-CN.md) · [变更记录](CHANGELOG.zh-CN.md) · [参与贡献](CONTRIBUTING.zh-CN.md) · [反馈问题](https://github.com/Constantine3/rjaq/issues/new/choose) · [私下报告安全问题](SECURITY.zh-CN.md)
+[路线图](docs/roadmap.md) · [变更记录](CHANGELOG.md) · [参与贡献](CONTRIBUTING.md) · [反馈问题](https://github.com/Constantine3/rjaq/issues/new/choose) · [私下报告安全问题](SECURITY.md)
 
-[MIT 许可证](LICENSE) · [第三方许可声明](THIRD_PARTY_NOTICES.zh-CN.md)
+[MIT 许可证](LICENSE) · [第三方许可声明](THIRD_PARTY_NOTICES.md)
