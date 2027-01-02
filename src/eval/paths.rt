@@ -646,8 +646,13 @@ fn descend(v: &Value, depth: usize, p: &mut Vec<Value>, emit: &mut Trace<'_>) ->
 // A computed accumulator may no longer designate a place in the input.
 type Possible<'a> = dyn FnMut(Option<&[Value]>, &Value) -> Flow + Drop + std::marker::Unconditional + 'a;
 
+fn same_scalar(a: &Value, b: &Value) -> bool {
+    matches!((a, b), (Value::Null, Value::Null))
+        || matches!((a, b), (Value::Bool(x), Value::Bool(y)) if x == y)
+}
+
 fn invalid_fold(value: &Value) -> Signal {
-    format!("Invalid path expression with result {}", stringify(value)).into()
+    format!("Invalid path expression with result {}", crate::json::preview(value)).into()
 }
 
 #[unconfined]
@@ -678,9 +683,7 @@ fn fold_position(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut 
     };
     if constructed {
         return eval(expr, input, env, &mut |v| {
-            let same = matches!((v, input), (Value::Null, Value::Null))
-                || matches!((v, input), (Value::Bool(x), Value::Bool(y)) if x == y);
-            emit(same.then_some(p), v)
+            emit(same_scalar(v, input).then_some(p), v)
         });
     }
     if let Expr::Pipe(l, r) = expr {
@@ -694,9 +697,9 @@ fn fold_position(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut 
 
 fn invalid_access(input: &Value, step: &Step, key: &Value) -> Signal {
     let action = if matches!(step.lookup, Lookup::Each) {
-        format!("iterate through {}", stringify(input))
+        format!("iterate through {}", crate::json::preview(input))
     } else {
-        format!("access element {} of {}", stringify(key), stringify(input))
+        format!("access element {} of {}", crate::json::preview(key), crate::json::preview(input))
     };
     format!("Invalid path expression near attempt to {}", action).into()
 }
@@ -810,15 +813,16 @@ pub(super) fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &m
                 downstream = status.is_err();
                 status
             });
-            match r {
-                Err(Signal::Diagnostic((_, s), _)) if !downstream => {
-                    eval(catch, &Value::Str(s), env, &mut |x| Err(invalid(x)))
-                }
-                Err(Signal::Error(v)) if !downstream => {
-                    eval(catch, &v, env, &mut |x| Err(invalid(x)))
-                }
-                result => result,
-            }
+            // A handler runs on the error value. It has no path into
+            // the original document, even if an error object has keys.
+            let fault = match r {
+                Err(Signal::Diagnostic((_, s), _)) if !downstream => Value::Str(s),
+                Err(Signal::Error(v)) if !downstream => v,
+                result => return result,
+            };
+            unrooted(catch, &fault, env, &mut |x| {
+                if same_scalar(x, input) { emit(p, x) } else { Err(invalid_fold(x)) }
+            })
         }
         Expr::If(cases, other) => trace_if(cases, other, input, env, p, emit),
         Expr::Call(name, args) if args.is_empty() && matches!(name.as_str(), "first" | "last") => {

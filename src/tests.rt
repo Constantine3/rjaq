@@ -838,6 +838,12 @@ fn halting_bypasses_catch() {
 #[test]
 #[unconfined]
 fn paths_preserve_label_scope() {
+    check("(label $k | .[0,1], break $k, .[2]) |= empty", "[1,2,3]", &["[3]"]);
+    check("(try .a) |= error", "4", &["4"]);
+    check(r#"try ((try .a catch empty) |= error("fault")) catch ."#,
+          r#"{"a":1}"#, &[r#""fault""#]);
+    check(r#"try ((try error({b:1}) catch .b) |= 42) catch ."#, "4",
+          &[r#""Invalid path expression near attempt to access element \"b\" of {\"b\":1}""#]);
     check(
         "[path(label $x | .[], break $x, .)]",
         "[1,2]",

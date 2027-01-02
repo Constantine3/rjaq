@@ -509,7 +509,8 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
         // Resolve the entire pipe before looking up the current value.
         // A parent edit may invalidate descendants that the right-hand
         // selector would have skipped on the original input.
-        Expr::Pipe(..) | Expr::Alt(..) => modify(place, input, env, change, emit),
+        Expr::Pipe(..) | Expr::Alt(..) | Expr::Label(..) | Expr::Try(..) =>
+            modify(place, input, env, change, emit),
         Expr::Path(base, path) => {
             // Resolve the base once. Each selected child receives all of the
             // index combinations, even if the first edit changes a selector.
