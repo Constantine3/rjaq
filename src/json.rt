@@ -13,6 +13,7 @@ ghost { from native.List use get_elem?, drop, set };
 ghost { from Rattle.core.specs.Sequences.Slice use HasAt };
 
 pub(crate) mod lines;
+mod scan;
 mod event_plan;
 pub(crate) use event_plan::EventPlan;
 mod events;
@@ -1386,7 +1387,7 @@ impl<S: Source> Reader<S> {
     #[inline]
     fn field_key(&mut self, fields: &[String], matched: &mut bool) -> Result<Value, String> {
         if let Some([b'"', bytes @ ..]) = self.text.buffer().get(self.pos..) {
-            if let Some((name, [b'"', ..])) = bytes.split_at_checked(string_span(bytes, false)) {
+            if let Some((name, [b'"', ..])) = bytes.split_at_checked(scan::span(bytes)) {
                 let key = fields.iter().find(|s| s.as_bytes() == name);
                 *matched = key.is_some();
                 self.advance(name.len().saturating_add(2));
@@ -1406,7 +1407,7 @@ impl<S: Source> Reader<S> {
     fn projected_member<'a>(&self, keep: &'a Keep<'_>) -> Option<(usize, Option<&'a String>, Member)> {
         let bytes = self.text.buffer().get(self.pos..)?;
         let [b'"', rest @ ..] = bytes else { return None; };
-        let (name, [b'"', b':', token @ ..]) = rest.split_at_checked(string_span(rest, false))?
+        let (name, [b'"', b':', token @ ..]) = rest.split_at_checked(scan::span(rest))?
             else { return None; };
         let key = match keep {
             Keep::Fields(names) => names.iter().find(|s| s.as_bytes() == name),
@@ -1733,7 +1734,7 @@ impl<S: Source> Reader<S> {
             let mut bytes = buffer.get(self.pos..).ok_or("invalid token boundaries")?;
             loop {
                 let (plain, tail) = bytes
-                    .split_at_checked(string_span(bytes, false))
+                    .split_at_checked(scan::span(bytes))
                     .ok_or("invalid token boundaries")?;
                 // Buffer boundaries and escapes split similar event strings
                 // at many offsets. Round growth so the allocator can reuse

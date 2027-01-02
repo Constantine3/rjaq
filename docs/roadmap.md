@@ -48,7 +48,7 @@ Prove that new fast paths preserve ordinary results, order and errors.
 Expand streaming for filtered grouping, winners, first and last values and percentile projections.
 Measure [field selection · #305](https://github.com/Constantine3/rjaq/issues/305) and buffered writes.
 Track elapsed time, first-result latency and peak RSS for [file jobs](scripting.md#parallel-files).
-Keep one core by default. Next test SIMD parsing. Pilot no-network and failed-edit safety proofs.
+Keep one core by default. Verify SIMD string scans against scalar cuts. Pilot no-network and failed-edit safety proofs.
 
 ## Formal verification
 

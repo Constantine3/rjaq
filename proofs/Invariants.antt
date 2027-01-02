@@ -6,6 +6,8 @@ from Rattle.rjaq.crate.given use validate-visible-given, validate-declare-given,
 from Rattle.rjaq.specs use Visible, symbol, symbols, formals, hosts, exports, FragmentArgs, ClosedArgs
 from std.Logic use ◌↔◌
 
+from Rattle.rjaq.crate.given use json-scan-span-given
+from Rattle.rjaq.specs use StringSpan
 from Rattle.rjaq.crate.given use eval-calls-definition-given
 from Rattle.std.contracts use collections-btree_map-BTreeMap-read-Hidden
 from Rattle.rjaq.specs use signature
@@ -173,4 +175,12 @@ eval-calls-definition g = record {
   search = λ now.
     (later : _) × now.args.defs.now ≡ now.prefix.now ++ later ×
     ¬ Visible (signature now.args.name.now now.args.arity) (exports later);
+}
+
+abbrev pub json-scan-span {𝓁} : json-scan-span-given {𝓁, _}
+json-scan-span = record {
+    scan = λ now.
+        length now.rest.now ≤ length now.args.bytes.now ×
+        StringSpan now.args.bytes.now ≡ length now.args.bytes.now - length now.rest.now + StringSpan now.rest.now;
+    scan-measure = λ now. length now.rest;
 }

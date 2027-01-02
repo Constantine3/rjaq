@@ -1,3 +1,5 @@
+from Rattle.core.specs.Numbers.Simd use either, zip_with, replicate, leading_unset, any
+from std.Bool use cond
 from Rattle.core.specs.Traits.Cmp use Ordering, Less, Equal, Greater
 from native.Bool use eqb
 from native.List use length, get_elem?, take, drop, set
@@ -353,3 +355,29 @@ abbrev pub Front : {T : Type 0} → List T → Option T → List T → Type 0
 Front before item after =
     (before ≡ [] → item ≡ None × after ≡ []) ×
     ((x : _) (xs : _) → before ≡ x ∷ xs → item ≡ Some x × after ≡ xs)
+
+-- Lanes are unsigned bytes. The first set bit is the least offset.
+abbrev pub JsonMask : ℕ → List ℕ → List Bool
+JsonMask n xs =
+    zip_with either (zip_with either
+        (zip_with ltb xs (replicate n 32))
+        (zip_with eqb xs (replicate n 34)))
+        (zip_with eqb xs (replicate n 92))
+
+abbrev pub VectorStop : List ℕ → Option ℕ
+VectorStop xs =
+    let lanes = JsonMask 16 xs in
+    cond (any lanes) (Some (leading_unset lanes)) None
+
+abbrev pub StringStop : ℕ → Bool
+StringStop b = either (either (ltb b 32) (eqb b 34)) (eqb b 92)
+
+-- Byte-at-a-time reference used by the ordinary decoder.
+abbrev pub StringSpan : List ℕ → ℕ
+StringSpan [] = 0
+StringSpan (x ∷ xs) = cond (StringStop x) 0 (suc (StringSpan xs))
+
+abbrev pub StringBlock : List ℕ → Option ℕ → Type 0
+StringBlock block hit = (tail : List ℕ) →
+    (hit ≡ None → StringSpan (block ++ tail) ≡ length block + StringSpan tail) ×
+    ((i : ℕ) → hit ≡ Some i → StringSpan (block ++ tail) ≡ i)

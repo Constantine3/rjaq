@@ -19,6 +19,15 @@ from Rattle.rjaq.specs use Published
 from Rattle.rjaq.specs use FileTurn, Front
 from Rattle.rjaq.crate.needs use file_jobs-combine-returns-clause-turn-goal, file_jobs-next-returns-clause-order-goal
 from Rattle.rjaq.crate.needs use file_jobs-window-coalesce-returns-clause-channel-goal
+from Rattle.core.specs.Numbers.Simd use any, leading_unset
+from std.List use zip_with
+from native.List use replicate
+from Rattle.rjaq.specs use VectorStop, JsonMask, StringStop, StringSpan, StringBlock
+from std.Bool use cond
+from Rattle.rjaq.crate.needs use json-scan-first-returns-clause-scalar-goal
+from Rattle.rjaq.crate.needs use json-scan-span-returns-clause-same-goal
+from native.List use take-append-drop
+from Rattle.rjaq.crate.needs use json-scan-mask_index-returns-clause-mask-goal
 from Prim.Native.Nat use min, ◌<◌
 from RattleGenerated.Prelude use usize_bits
 from Rattle.core.specs.Traits.Iterator use Enumerating, Yields, Lifted, SkipsThenYields
@@ -3334,3 +3343,76 @@ mod _ {A E : Type 0}
 
 pub file_jobs-window-coalesce-returns-clause-channel {𝓁} : file_jobs-window-coalesce-returns-clause-channel-goal {𝓁}
 file_jobs-window-coalesce-returns-clause-channel it = grind_qf
+
+-- The next block can begin anywhere, including immediately at EOF.
+mask-count : (first : Bool) (later : List Bool) (n : ℕ) →
+    cond first 0 (natSucc (cond (any later) (leading_unset later) n)) ≡
+    cond (any (first ∷ later)) (leading_unset (first ∷ later)) (natSucc n)
+mask-count true later n = refl
+mask-count false later n =
+    let step : (b : Bool) (i : ℕ) → natSucc (cond b i n) ≡ cond b (natSucc i) (natSucc n) =
+        λ b i. elim b as (λ b. natSucc (cond b i n) ≡ cond b (natSucc i) (natSucc n)) [ true ↦ refl | false ↦ refl ] in
+    step (any later) (leading_unset later)
+
+mask-scalar : (xs tail : List ℕ) →
+    let mask = JsonMask (length xs) xs in
+    StringSpan (xs ++ tail) ≡ cond (any mask) (leading_unset mask) (length xs + StringSpan tail)
+unfolding zip_with replicate
+mask-scalar [] tail = grind_qf
+mask-scalar (x ∷ xs) tail =
+    let sum : length (x ∷ xs) + StringSpan tail ≡ natSucc (length xs + StringSpan tail) = grind_qf in
+    rw (mask-scalar xs tail, sum) (mask-count (StringStop x) (JsonMask (length xs) xs) (length xs + StringSpan tail))
+
+to-index : (b : Bool) (i n : ℕ) →
+    (cond b (some i) none ≡ none → cond b i n ≡ n) ×
+    ((j : ℕ) → cond b (some i) none ≡ some j → cond b i n ≡ j)
+to-index true i n = grind_qf
+to-index false i n = grind_qf
+
+block-stop : (xs : List ℕ) (hit : Option ℕ) → length xs ≡ 16 →
+    hit ≡ VectorStop xs → StringBlock xs hit
+block-stop xs hit width result tail =
+    let mask = JsonMask (length xs) xs in
+    let correct : hit ≡ cond (any mask) (some (leading_unset mask)) none = rw width result in
+    let exact = to-index (any mask) (leading_unset mask) (length xs + StringSpan tail) in
+    (λ missing. mask-scalar xs tail ∙ exact.0 (sym correct ∙ missing),
+     λ j found. mask-scalar xs tail ∙ exact.1 j (sym correct ∙ found))
+
+pub json-scan-first-returns-clause-scalar {𝓁} : json-scan-first-returns-clause-scalar-goal {𝓁}
+json-scan-first-returns-clause-scalar it = block-stop it.args.chunk.now _ (grind_qf) (grind_qf)
+
+span-empty : (xs : List ℕ) → length xs ≡ 0 → StringSpan xs ≡ 0
+span-empty [] _ = refl
+span-empty (x ∷ xs) impossible = grind_qf
+
+span-one : (x : ℕ) (xs : List ℕ) → StringStop x ≡ true → StringSpan (x ∷ xs) ≡ 0
+span-one x xs edge = rw edge refl
+
+pub json-scan-span-returns-clause-same {𝓁} : json-scan-span-returns-clause-same-goal {𝓁}
+json-scan-span-returns-clause-same it =
+    elim it.after-scan.branch [
+      inl vector ↦
+        let tail = vector.in-Some.field-0.1.now in
+        let lane = vector.in-Some-first.field-0 in
+        let found = (vector.first.ensures.scalar tail).1 lane vector.in-Some-first.is in
+        grind_qf (take-append-drop 16 it.scan.rest.now, found)
+    | inr rest ↦ elim rest [
+        inl scalar ↦
+          let cell = scalar.in-Some-split_first.field-0 in
+          grind_qf (span-one cell.0.now cell.1.now (grind_qf))
+      | inr empty ↦ grind_qf (span-empty it.scan.rest.now (grind_qf))
+      ]
+    ]
+
+pub json-scan-mask_index-returns-clause-mask {𝓁} : json-scan-mask_index-returns-clause-mask-goal {𝓁}
+json-scan-mask_index-returns-clause-mask it = grind_qf
+
+-- Readers share the continuation that consumes a plain prefix and
+-- handles the escape, quote, control or refill at its end. Abstracting
+-- over this continuation includes ordered emissions before a failure.
+span-equivalent : {A E : Type 0}
+    (resume : List ℕ → List ℕ → List A × Result ⊤ E)
+    (bytes : List ℕ) (n : ℕ) → n ≡ StringSpan bytes →
+    resume (take n bytes) (drop n bytes) ≡
+    resume (take (StringSpan bytes) bytes) (drop (StringSpan bytes) bytes)
+span-equivalent resume bytes n same = rw same refl
