@@ -22,7 +22,7 @@ pub(crate) fn length(input: &Value) -> ResultValue {
         Array(a) => size(a.len()),
         Object(o) => size(o.len()),
         Map(o) => size(o.len()),
-        Bool(_) => return Err(format!("{} has no length", diagnostic(input))),
+        Bool(b) => return Err(format!("boolean ({}) has no length", b)),
     })
 }
 

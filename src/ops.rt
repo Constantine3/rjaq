@@ -192,10 +192,8 @@ pub fn negate(value: &Value) -> Result<Value, String> {
             format!("-{}", s.trim_start_matches('+'))
         })),
         Value::Big(_) => crate::bigint::calculate(Op::Sub, &Value::Int(0), value),
-        _ => Err(format!(
-            "cannot use {} as number",
-            crate::json::stringify(value)
-        )),
+        _ => Err(format!("{} ({}) cannot be negated",
+            crate::builtins::type_name(value), crate::json::preview(value))),
     }
 }
 
@@ -380,24 +378,18 @@ pub fn binary(op: Op, a: &Value, b: &Value) -> Result<Value, String> {
         return crate::bigint::calculate(op, a, b);
     }
     let (Ok(x), Ok(y)) = (number(a), number(b)) else {
-        if matches!(op, Op::Div) {
-            return Err(format!("{} ({}) and {} ({}) cannot be divided",
-                crate::builtins::type_name(a), crate::json::preview(a),
-                crate::builtins::type_name(b), crate::json::preview(b)));
-        }
-        let op = match op {
-            Op::Add => "+",
-            Op::Sub => "-",
-            Op::Mul => "*",
-            Op::Rem => "%",
+        let operation = match op {
+            Op::Add => return Err(format!("cannot calculate {} + {}",
+                crate::json::stringify(a), crate::json::stringify(b))),
+            Op::Sub => "subtracted",
+            Op::Mul => "multiplied",
+            Op::Div => "divided",
+            Op::Rem => "divided (remainder)",
             _ => return Err("expected an arithmetic operator".to_string()),
         };
-        return Err(format!(
-            "cannot calculate {} {} {}",
-            crate::json::stringify(a),
-            op,
-            crate::json::stringify(b)
-        ));
+        return Err(format!("{} ({}) and {} ({}) cannot be {}",
+            crate::builtins::type_name(a), crate::json::preview(a),
+            crate::builtins::type_name(b), crate::json::preview(b), operation));
     };
     if matches!(op, Op::Rem) {
         if x.is_nan() || y.is_nan() { return Ok(Value::Float(f64::NAN)); }
