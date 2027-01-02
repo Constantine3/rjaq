@@ -731,6 +731,12 @@ class Flags(unittest.TestCase):
         ]:
             self.check(["-nc", f"[try ({expr}) catch .,[inputs]]"], b"1 2 4 5", expected)
 
+    def test_fold_source_stops_at_as_and_requires_grouping_for_queries(self):
+        for op in ("reduce", "foreach"):
+            for source in (".[] | .", ".[],.[]", ". as $v | $v"):
+                self.check(["-c", f"{op} {source} as $x (0; .+$x)"], b"[1,2]\n", status=3)
+        self.check(["-c", "reduce (.[] | .+1) as $x (0; .+$x)"], b"[1,2]\n", b"5\n")
+
     def test_fold_input_order_and_cancellation(self):
         data = b"1\n2\n3\n4\n"
         for query, expected in [
