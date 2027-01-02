@@ -18,12 +18,18 @@ src/aggregate/groups.rt	impl Grouping::array_result	0	1	1	b33c68c96bbbe7a6bac7b0
 src/aggregate/groups.rt	impl Grouping::counts_rows	0	2	1	bd799a34235fed21f099759a3e6fab82a8eced4180919652268add8e7069bea7
 src/aggregate/groups.rt	impl Grouping::direct_count	0	2	1	23e065a32a9af15d20557ba08a5e2e03cbc0ac73314ac91bd4793bcc0faf8299
 src/aggregate/groups.rt	impl Grouping::summary_flag	0	3	1	7894721d53cd854834a25257ed25b5bfcf86728f8ea279e14d11cbb3dcb6d48e
+src/aggregate/ordered.rt	boundary	0	1	1	aa0ae283289e6be2ab869fec5e5ddb58e74b8baf28cb764b337de892a095948e
+src/aggregate/ordered.rt	feed	0	1	0	6c35184464c6b31d02a409f8c78f81747808eb80bfa0026e6f1568fcca9584ea
+src/aggregate/ordered.rt	project	0	1	0	e90f385a403fc80411612f2a1bcea8ef15896085551427470f0740e15936ab66
+src/aggregate/ordered.rt	remember	0	1	0	ed6441e007f63f19671e117078886123bcac4235bd7baa1e46cd4cfc6064f1f6
+src/aggregate/ordered.rt	settle	0	1	1	5cd7bfe50265a1663a9c9f30d7fa61e00fcc933de3263dd246a3b29c8d8bcea4
 src/aggregate/spill.rt	can_index_count	0	2	1	cc04f4eac1f3de67f77de9b8af03947c2ebd6064189a31df2e62ee81bfb304cd
 src/aggregate/spill.rt	disk	0	3	0	823e379b668945781ffb591d6ad23f96d6f8fc39c2c61720e2e28099a1610cfb
 src/aggregate/spill.rt	fits	0	2	1	76cb12fec7c76d71b8699c2ba266928178ab509d31c16ed0ba9bde930257d168
 src/aggregate/spill.rt	impl Buffer::trim_tallies	0	3	0	82d4d21779d3be3536432c9ac47bee7bf52ba16ca7b80619196aa26b8aac1f2f
 src/aggregate/summary.rt	impl Node::has_folds	0	1	0	d1735b6ab4a7087a79453f6054e8758dd3c3252b003ebf6a076f93f668b1c1dd
 src/aggregate/winner.rt	position	0	2	1	64c0fb583522e6a6093dca014258d0efc5ca80e7904888cce3009d59f62fdee8
+src/aggregate/winner.rt	replace_best	0	1	1	8f48353c551c0ac8fc188c28fbdd5a1427dcc8b2f4c95d17f56b608b3b1dd3e0
 src/bigint/block.rt	add	0	2	1	bb82f7c9505ee739f94a1de9cfbc10533afbe26a0c4edbebf2024e310adfa730
 src/bigint/block.rt	append	0	3	1	50893eeff2b5d1b5ee3960a053a33461017c96d8212abf91a3849e57f217190a
 src/bigint/block.rt	decode	0	3	1	b7375f823ba193a85826a080667784dd26d6ab1a97180e43281c4dbb0d872c2c
@@ -271,7 +277,9 @@ src/validate.rt	visit	0	3	0	3f5e893d358a94aba70ccbc1ded26e4b9eb55cf7ae6b8504133d
 src/aggregate.rt	impl std :: marker :: Model for Kind::ghost Add				3015e52085b817fc1693dce441caf5fb7bd88efabb542e536b75473bf1d40adb
 src/aggregate.rt	impl std :: marker :: Model for Kind::ghost AddOrZero				8bf3dd06a13fc25a1ccad3a2240be2d971ed964234fc33dc7791925c701af0e3
 src/aggregate.rt	impl std :: marker :: Model for Kind::ghost Best				c530fbfa0d5b35e96b91f4145ae9a6ca3402faabe1a8cf245c92bedb900149ab
+src/aggregate.rt	impl std :: marker :: Model for Kind::ghost Column				c71a20100366121eda6cca1d14a1ca093003bad131e8340753465b58153e4394
 src/aggregate.rt	impl std :: marker :: Model for Kind::ghost Count				c6ad15f3b0b4ce646715a5e2f71239f6674ffca2efbcbaa9994060d8bb7498f7
+src/aggregate.rt	impl std :: marker :: Model for Kind::ghost Ends				20549979ea442d4b2300e6892fcf0dc1b0f2fb3a95bcd9ddd452c005ec32d369
 src/aggregate.rt	impl std :: marker :: Model for Kind::ghost Groups				970d42b2039a6ed838090de17c6032858d19b82958c83a4bd98fe094372c27b6
 src/aggregate.rt	impl std :: marker :: Model for Kind::ghost Maximum				fe2f8a1115326db6f64aa7422c7b0b96116f495993cda9303f54bdffe2138d22
 src/aggregate.rt	impl std :: marker :: Model for Kind::ghost Nth				1f5d47abe9c32ea9e59ea048ada64dc4f6851120257f376fe07c18c7becceb53

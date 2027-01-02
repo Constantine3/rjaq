@@ -618,6 +618,77 @@ status and diagnostics on stdin and files. Malformed syntax in a skipped sibling
 reports line 2 at byte 14 and exits 5. A separate evaluation error on a non-object record
 exercises a case outside the object-stream theorem.
 
+## Filtering before a slurped reduction
+
+For a finite stream of rows, pair each occurrence with its pure predicate
+result (one boolean or an error). The ordinary reference `select-all` in
+[the proof](../proofs/Lib.antt) first constructs the complete selected
+array. `Eager` then consumes that array, propagating the first consumer error.
+The [feed step](../src/aggregate/ordered.rt) satisfies the
+[FilterRoute contract](../specs/Lib.antt) for the actual callback. `slurp-equivalent`
+proves by induction that a sequence of these steps visits the same selected
+rows in the same order and yields the same observable result. Even if an
+earlier consumer failed, a map error takes priority. A failing map publishes
+no intermediate state. A deliberately swallowed map error fails the proof.
+
+Use this rule only with the serial reader, a private accumulator, and a
+single final publication after successful EOF. A failed read must abort
+before publication. The argument assumes the same per-row predicate,
+consumer and final rendering, including their failure behavior. It does
+not prove parsing, eligibility, allocation, I/O or the reduction itself.
+This is a local optimization obligation with no added language-rule credit.
+
+### Keeping the last maximum
+
+For `-s 'max_by(.duration_ms) | {request_id,duration_ms}'` and other fixed
+keys, compare the candidate key with the current winner as in the ordinary
+evaluator. The [production vote](../src/aggregate/winner.rt) satisfies
+`MaxVote`, including the first candidate and the **last** tied maximum.
+`max-equivalent` proves that storing just the winner produces the same
+result as reading every key first. It quantifies over all sequences of
+successfully ranked rows and key errors, arbitrary comparisons and the
+final projection. Empty input passes null to the original tail. A losing
+row never evaluates the tail. Reversing the tie rule fails the proof.
+
+This argument assumes equivalent key reads and comparison, as well as
+the serial and publication conditions above. The
+[whole-record tests](../src/planner/tests/reference.rt) exercise nested
+projections, duplicate keys, diagnostic priority and a tail which emits
+a result before failing. Optional and multi-key generators stay ordinary.
+
+### Reading the first and last rows
+
+For the admitted slurp expressions the only observations of the input
+array are index zero and index minus one, including `first` and `last`.
+The reader retains the union of requested paths, or an entire row for
+unprojected endpoints. It parses and validates every row. At EOF it runs
+the original filter on a window of zero, one or two rows. Expressions that
+can inspect length, a variable index, a slice or another position stay on
+the ordinary path.
+
+The [KeepEnds contract](../specs/Lib.antt) specifies each reachable
+transition of [remember](../src/aggregate/ordered.rt). By induction,
+`ends-exact` preserves both original boundaries, even with zero rows or
+one row. `ends-equivalent` preserves any ordered result and error trace
+depending only on those boundaries, assuming equivalent projected reads.
+Deleting the first row in place of the last fails the proof.
+
+### Keeping the sorting column
+
+For `map(.duration_ms) | sort | .[(length * 0.95 | floor)]` and its
+single-output filtered variant, collect each mapper result in source order.
+Inside this map a field error on an earlier row precedes a predicate error
+on a later row. [ProjectOne](../specs/Lib.antt) covers appending one
+whole value, skipping a row or stopping with the original error.
+`ordered-column` and `column-equivalent` prove by induction that the
+original sort and suffix see the same array or first error. The proof
+assumes equivalent individual map evaluations. A change that clears the
+prior column on each append fails verification. Mixed types, equal numeric
+keys and repeated fields are exercised against the whole-record reader.
+
+This is exact and still uses memory proportional to the retained values
+and sort workspace. The group byte limit does not apply to sorting.
+
 ## Verification boundary
 
 A rule earns one point only when a checked AnTT proof relates its real production path

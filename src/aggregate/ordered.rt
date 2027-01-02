@@ -1,0 +1,238 @@
+//! A slurped query reads the entire source, evaluates its map and only
+//! then observes the reduction. The reducer can run early, but it cannot
+//! publish. A later predicate failure supersedes an earlier reducer error.
+use super::{condition, groups, Field, Kind, Plan, Spec, Failure};
+use crate::{cli, json};
+use crate::parser::Expr;
+use crate::planner::view;
+
+// Admit exactly map(select(p)) followed by an existing group pipeline.
+// Keep the selection outside Grouping. All map errors must be observed
+// before any errors from computing a group key or sorting the rows.
+pub(super) fn filtered<'a>(
+    expr: &'a Expr, vars: &cli::Bindings,
+) -> Option<(Plan, Option<&'a Expr>)> {
+    let (Expr::Call(name, args), Some(rest)) = view::split(expr) else { return None; };
+    let [mapper] = args.as_slice() else { return None; };
+    if name != "map" { return None; }
+    let (Some(test), None) = condition::selected(mapper, vars)? else { return None; };
+    let (head, Some(rest)) = view::split(rest) else { return None; };
+    if !matches!(head, Expr::Call(n, _) if n == "group_by") { return None; }
+    let (summary, tail) = view::split(rest);
+    let mut grouping = groups::compile(head, summary, vars)?;
+    let rest = match tail {
+        Some(end) if grouping.fold_tail(end) => None,
+        other => other,
+    };
+    let mut spec = Spec::new(Kind::Groups(grouping), Field::default());
+    spec.test = Some(test);
+    Some((Plan::new(spec), rest))
+}
+
+// The key is evaluated for every candidate. Compile a pure tail only
+// for its read set. The ordinary evaluator still runs the original tail
+// exactly once on the winner (or null), with no observable losing rows.
+pub(crate) fn maximum(expr: &Expr) -> Option<(Plan, Option<&Expr>)> {
+    let (head, tail) = view::split(expr);
+    if !matches!(head, Expr::Call(name, _) if name == "max_by") { return None; }
+    let choice = super::winner::Choice::compile(head)?;
+    let mut plan = Plan::new(Spec::new(Kind::Best(choice), Field::default()));
+    if let Some(projected) = super::winner::Choice::compile(expr) {
+        plan.fields = Some(Vec::new());
+        projected.include(&mut plan.fields);
+        plan.selection = projected.selection(&[]).map(Box::new);
+    }
+    Some((plan, tail))
+}
+
+ghost { from RattleIntegers.Integer use negsuc };
+
+#[total]
+fn boundary(index: i64) -> bool
+    ensures exact { result ≡ true ↔ index ≡ pos 0 ⊎ index ≡ negsuc 0 }
+{
+    index == 0 || index == -1
+}
+
+fn boundary_index(index: &Expr) -> bool {
+    use json::Value;
+    match index {
+        Expr::Literal(Value::Int(i)) => boundary(*i),
+        Expr::Neg(n) => matches!(n.as_ref(), Expr::Literal(Value::Int(1))),
+        Expr::Comma(a, b) => boundary_index(a) && boundary_index(b),
+        _ => false,
+    }
+}
+
+// Every read of the source array must start at one endpoint. The
+// original expression performs all lookups beyond that first index.
+fn edge_fields(expr: &Expr, root: &mut super::Node) -> Option<()> {
+    use crate::parser::Lookup;
+    use json::Value;
+    match expr {
+        Expr::Collect(inner) => edge_fields(inner, root),
+        Expr::Comma(left, right) => {
+            edge_fields(left, root)?;
+            edge_fields(right, root)
+        }
+        Expr::Object(pairs) if !pairs.is_empty() => {
+            for (key, value) in pairs {
+                if !matches!(key, Expr::Literal(Value::Str(_))) { return None; }
+                edge_fields(value.as_ref()?, root)?;
+            }
+            Some(())
+        }
+        Expr::Call(name, args) if args.is_empty() && matches!(name.as_str(), "first" | "last") =>
+            root.retain(&[]),
+        Expr::Path(base, steps) if matches!(base.as_ref(), Expr::Id) => {
+            let (first, rest) = steps.split_first()?;
+            if first.optional || first.range { return None; }
+            if !matches!(&first.lookup, Lookup::Index(index) if boundary_index(index)) { return None; }
+            root.retain(&view::single_keys(rest)?)
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn endpoints(expr: &Expr) -> Option<(Plan, Option<&Expr>)> {
+    let (head, tail) = view::split(expr);
+    let mut root = super::Node::Branch(Vec::new());
+    edge_fields(head, &mut root)?;
+    // first | .id and last | .id observe only the requested endpoint field.
+    if matches!(head, Expr::Call(_, _)) && let Some(end) = tail
+        && let Some(path) = super::path(end, None)
+    {
+        root = super::Node::Branch(Vec::new());
+        root.retain(&path)?;
+    }
+    let mut plan = Plan::new(Spec::new(Kind::Ends, Field::default()));
+    if matches!(root, super::Node::Branch(_)) { plan.selection = Some(Box::new(root)); }
+    Some((plan, Some(expr)))
+}
+
+// Preserve the entire sort and its suffix. In particular, the user
+// decides how to index, round, or interpolate percentile positions.
+pub(crate) fn column<'a>(expr: &'a Expr, vars: &cli::Bindings) -> Option<(Plan, Option<&'a Expr>)> {
+    let (source, Some(tail)) = view::split(expr) else { return None; };
+    if !matches!(view::split(tail).0, Expr::Call(name, args) if name == "sort" && args.is_empty()) {
+        return None;
+    }
+    let (test, field) = match source {
+        Expr::Call(name, args) if name == "map" => {
+            let [mapper] = args.as_slice() else { return None; };
+            condition::mapper(mapper, vars)?
+        }
+        Expr::Collect(body) => {
+            let (prefix, test, field) = super::generator(body, vars)?;
+            if !prefix.is_empty() { return None; }
+            (test, field)
+        }
+        _ => return None,
+    };
+    if field.path.is_empty() { return None; }
+    let spec = Spec { kind: Kind::Column, field, test, eager_map: true };
+    Some((Plan::new(spec), Some(tail)))
+}
+
+impl Spec {
+    // The test and the field lookup belong to the same map. The first
+    // failure of either wins before a later row is considered.
+    pub(super) fn map_column(&self, item: &json::Value) -> Result<Option<json::Value>, String> {
+        if let Some(test) = &self.test && !test.accepts(item)? { return Ok(None); }
+        self.field.read(item).map(Some)
+    }
+}
+
+impl Plan {
+    // serial_records drains even the unread suffix of a failed map.
+    // The body never publishes. Parsing and I/O failures take precedence.
+    #[unconfined]
+    pub(super) fn scan<R: std::io::Read + Drop>(
+        &self, input: &mut json::Stream<R>, discard: bool,
+        push: &mut (impl FnMut(&json::Value) -> Result<(), Failure> + Drop + std::marker::Unconditional),
+    ) -> Result<(usize, Result<(), Failure>), cli::Failure> {
+        let mut pending = Ok(Ok(()));
+        let mut count = 0usize;
+        crate::serial_records(&mut |()| {
+            let mut item = input.read_item(self)?;
+            if discard && let Some(row) = &mut item { row.discard_indexes(); }
+            Ok(item)
+        }, &mut |row| {
+            count = count.saturating_add(1);
+            let decision = match &self.spec.test {
+                Some(test) if pending.is_ok() && matches!(self.spec.kind, Kind::Groups(_)) =>
+                    test.accepts(row).map_err(Failure::from),
+                _ => Ok(true),
+            };
+            let prior = std::mem::replace(&mut pending, Ok(Ok(())));
+            pending = feed(row, decision, prior, push);
+            Ok(())
+        })?;
+        Ok((count, settle(pending)))
+    }
+}
+
+type Pending<E> = Result<Result<(), E>, E>;
+
+#[inline]
+fn feed<T: Drop, E: Drop, F: FnMut(T) -> Result<(), E> + std::marker::Unconditional>(
+    row: T, selected: Result<bool, E>, prior: Pending<E>, push: &mut F,
+) -> Pending<E>
+    ensures route { specs.FilterRoute F-FnMut.post row selected prior push.old result push.new }
+{
+    match (prior, selected) {
+        (Err(e), _) | (_, Err(e)) => Err(e),
+        (Ok(p), Ok(false)) => Ok(p),
+        (Ok(Err(e)), Ok(true)) => Ok(Err(e)),
+        (Ok(Ok(())), Ok(true)) => Ok(push(row)),
+    }
+}
+
+#[total]
+fn settle<E: Drop>(result_pair: Pending<E>) -> Result<(), E>
+    ensures first {
+        ((e : _) → result_pair ≡ Err e → result ≡ Err e) ×
+        ((p : _) → result_pair ≡ Ok p → result ≡ p)
+    }
+{
+    match result_pair {
+        Err(e) => Err(e),
+        Ok(p) => p,
+    }
+}
+
+#[test]
+fn delayed_fold_visits_only_selected_rows_and_prioritizes_map_errors() {
+    let mut visits = Vec::new();
+    let mut pending = Ok(Ok(()));
+    for (index, keep) in [Ok(false), Ok(true), Ok(true), Ok(true), Err(5), Err(6)].into_iter().enumerate() {
+        pending = feed(index, keep, pending, &mut |i| {
+            visits.push(i);
+            if i == 2 { Err(3) } else { Ok(()) }
+        });
+        if index == 3 { assert_eq!(pending, Ok(Err(3))); }
+    }
+    assert_eq!(visits, vec![1, 2]);
+    assert_eq!(settle(pending), Err(5));
+    assert_eq!(settle(Ok(Err(8))), Err(8));
+    assert_eq!(settle::<usize>(Ok(Ok(()))), Ok(()));
+}
+
+#[inline]
+pub(super) fn remember<T: Drop>(items: &mut Vec<T>, item: T)
+    ensures ends { specs.KeepEnds items.old item items.new }
+{
+    if items.len() == 2 { items.pop(); }
+    items.push(item);
+}
+
+#[inline]
+pub(super) fn project<T: Drop, E: Drop>(items: &mut Vec<T>, item: Result<Option<T>, E>) -> Result<(), E>
+    ensures one { specs.ProjectOne items.old item items.new result }
+{
+    match item {
+        Ok(Some(value)) => { items.push(value); Ok(()) }
+        Ok(None) => Ok(()),
+        Err(e) => Err(e),
+    }
+}

@@ -37,6 +37,10 @@ CONTROLS = {
 # A local obligation can reject a production fault without establishing
 # a full rule. Only a separate correspondence can earn printed credit.
 LOCAL_CONTROLS = (
+    "local.column/lost-prefix",
+    "local.ends/lost-first",
+    "local.maxima/first-max-tie",
+    "local.filtered/lost-filter-error",
     "local.computed/key-as-input",
     "local.protected/bypassed-product",
     "local.write_slot/first-value-wins",

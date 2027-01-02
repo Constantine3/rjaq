@@ -247,6 +247,12 @@ pub(crate) fn choose<'e>(
     {
         return Ok(Plan::Aggregate { keys: Vec::new(), plan, tail: None, group_limits: false });
     }
+    if opts.slurp && mode.aggregate()
+        && let Some((plan, tail)) = aggregate::maximum(expr).or_else(|| aggregate::endpoints(expr))
+            .or_else(|| aggregate::column(expr, vars))
+    {
+        return Ok(Plan::Aggregate { keys: Vec::new(), plan, tail, group_limits: false });
+    }
     if mode.summary() && let Some(root) = aggregate::Node::compile(expr, vars, opts.slurp) {
         return Ok(Plan::Summary(root));
     }

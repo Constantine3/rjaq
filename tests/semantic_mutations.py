@@ -13,6 +13,10 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 # Select the live function and named obligation independently of a diagnostic.
 TARGETS = {
+    "column": ("src/aggregate/ordered.rt", "aggregate-ordered-project", "returns-clause-one"),
+    "ends": ("src/aggregate/ordered.rt", "aggregate-ordered-remember", "returns-clause-ends"),
+    "maxima": ("src/aggregate/winner.rt", "aggregate-winner-replace_best", "returns-clause-decision"),
+    "filtered": ("src/aggregate/ordered.rt", "aggregate-ordered-feed", "returns-clause-route"),
     "planner": ("src/planner.rt", "planner-constant_default", "returns-clause-independent"),
     "path-key": ("src/json.rt", "json-retain_path_key", "returns-clause-selected"),
     "identity": ("src/eval.rt", "eval-eval_leaf", "returns-clause-identity"),
@@ -40,6 +44,10 @@ TARGETS = {
     "write_slot": ("src/json.rt", "json-write_slot", "returns-clause-order"),
 }
 LOCAL = {
+    "column",
+    "ends",
+    "maxima",
+    "filtered",
     "computed",
     "protected",
     "write_slot",
@@ -64,6 +72,14 @@ CONSTANT = "Expr::Empty => true,\n        Expr::Literal(v) => !matches!"
 MATCHED_KEY = "else if matched {\n        true\n    } else {\n        crate::ops::string_key(key, name)"
 MUTANTS = [
     ("identity", "missing-input", MATCH, MATCH.replace("Expr::Id", "Expr::Literal(_)")),
+    ("column", "lost-prefix", "Ok(Some(value)) => { items.push(value); Ok(()) }",
+     "Ok(Some(value)) => { items.clear(); items.push(value); Ok(()) }"),
+    ("ends", "lost-first", "if items.len() == 2 { items.pop(); }",
+     "if items.len() == 2 { items.remove(0); }"),
+    ("maxima", "first-max-tie", "Some(vote) => ops::prefer_order(vote, maximum),",
+     "Some(Ordering::Equal) => false, Some(vote) => ops::prefer_order(vote, maximum),"),
+    ("filtered", "lost-filter-error", "(Err(e), _) | (_, Err(e)) => Err(e),",
+     "(Err(e), _) => Err(e), (Ok(p), Err(_)) => Ok(p),"),
     ("identity", "swallowed-error", MATCH, MATCH.replace("emit(input)", "emit(input).or(Ok(()))")),
     ("empty", "extra-output", MATCH, MATCH.replace("Expr::Id", "Expr::Id | Expr::Empty")),
     ("comma", "swapped-branches", COMMA, "match visit((right, input)) {\n        Ok(()) => visit((left, input)),"),

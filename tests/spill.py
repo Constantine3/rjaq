@@ -206,6 +206,28 @@ def measured(rows, query, limit, *flags, root=None, error=False):
     return stats
 
 
+def filtered_groups(root):
+    prefix = "map(select(.p.ok)) | group_by(.k.v) | "
+    rows = wire(dict(k={"v": i % 53} if i % 3 else 0, p={"ok": i % 3 != 0},
+                     idx=i, score=i % 7, ignored="x" * 5000) for i in range(503))
+    for body in ("length", "map(length)", "map({key:.[0].k.v,n:length}) | .[]",
+                 "map(max_by(.score) | .idx)", "map({first:.[0].idx,last:.[1].idx}) | reverse"):
+        q = prefix + body
+        stats = measured(rows, q, 8192, root=root)
+        assert stats["input_rows"] == 503 and stats["group_count"] == 53, stats
+        assert stats["spill_bytes"] > 0 and not list(root.iterdir()), stats
+        assert run(rows, q) == run(rows, "def ordinary: .; ordinary | (" + q + ")")
+    q = prefix + "map(length)"
+    first = b'{"p":{"ok":true},"k":2}\n'
+    for suffix in (b"", b'{"p":"bad"}\n', b'{"p":"bad"}\n{"ignored":"\\q"}\n'):
+        measured(first + suffix, q, 2048, root=root, error=True)
+    rejected = wire(dict(k=i, p={"ok": False}) for i in range(300))
+    assert run(rejected, q, "--max-groups", "1") == (0, b"[]\n", b"")
+    failed(run(rows, q, "--max-groups", "52"), 5, b"--max-groups")
+    failed(run(rows, q, "--max-group-bytes", "2048", "--no-spill"), 5, b"--no-spill")
+    assert not list(root.iterdir())
+
+
 def grouped_sum_projection(root):
     query = "group_by(.run) | map(map(.response.usage.total_tokens) | add)"
     blob = "x" * 8192
@@ -931,6 +953,7 @@ with tempfile.TemporaryDirectory(prefix="rjaq-spill-") as temp:
     shared_budget(Path(temp))
     ordering(Path(temp))
     winner_transitions(Path(temp))
+    filtered_groups(Path(temp))
     grouped_sum_projection(Path(temp))
     staged_errors(Path(temp))
     direct_counts(Path(temp))

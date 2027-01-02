@@ -8,6 +8,31 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- See the [20-query log comparison](docs/ai-benchmarks.md#streaming-twenty-queries-on-a-300-mb-export)
+  for the following four slurp optimizations. The maximum peak RSS was
+  23.84 MiB in the 300 MB synthetic run. The report includes slower
+  controls, memory increases and separate spill measurements.
+
+- For `-s 'map(.duration_ms) | sort | .[(length * 0.95 | floor)]'`
+  and filtered variants, retain the mapped values instead of every input
+  record. The original sort still needs memory for the column and workspace.
+
+- Stream `-s '[.[0].request_id,.[-1].request_id]'`, `first` and `last`
+  with a two-row window. Middle rows are still validated. Expressions
+  that use the original array length keep the ordinary reader.
+
+- For `-s 'max_by(.duration_ms) | {request_id,duration_ms}'`, retain the
+  current winner and evaluate the original projection once. Ties keep the
+  last row. Empty input passes null to the projection.
+
+- Stream `-s 'map(select(.level=="error")) | group_by(.tool) | map(length)'`
+  and similar single-result predicates before grouping. Skipped rows do not
+  consume group slots. Group limits and external sorting are available.
+
+- Evaluate the right operand of comparisons in optimized `select` first,
+  matching jq's error when both field accesses fail. The direction of
+  comparisons such as `.a < .b` is unchanged.
+
 - Try the [offline queries](docs/guide.md#claude-code-codex-and-server-logs)
   on synthetic Claude Code, Codex and server JSONL exports.
 

@@ -7,6 +7,8 @@ mod group_index;
 mod failure;
 pub(crate) use failure::Failure;
 mod groups;
+mod ordered;
+pub(crate) use ordered::{column, endpoints, maximum};
 mod pipeline;
 pub(crate) use pipeline::ResultSet;
 mod spill;
@@ -97,6 +99,8 @@ enum Kind {
     Nth(usize),
     Groups(groups::Grouping),
     Best(std::rc::Rc<winner::Choice>),
+    Ends,
+    Column,
 }
 
 // Model the variant and the first grouping limit. The payload of a
@@ -112,6 +116,8 @@ impl std::marker::Model for Kind {
     ghost Nth = { λ _. (6, None) };
     ghost Groups = { λ g. (7, g.limit) };
     ghost Best = { λ _. (8, None) };
+    ghost Ends = { (9, None) };
+    ghost Column = { (10, None) };
 }
 
 #[derive(Clone, Default, Drop)]
@@ -156,6 +162,7 @@ enum State {
     Nth(usize, Option<Value>),
     Groups(Box<groups::Groups>),
     Best(Box<winner::Winner>),
+    Rows(Vec<Value>),
     Failed(String),
 }
 
@@ -192,6 +199,7 @@ impl Progress {
             State::Nth(_, v) => v.unwrap_or(Value::Null),
             State::Groups(g) => g.finish()?,
             State::Best(winner) => winner.finish()?,
+            State::Rows(items) => Value::array(items),
             State::Failed(e) => return Err(e.into()),
         })
     }
@@ -204,6 +212,7 @@ impl Spec {
 
     fn include(&self, needs: &mut Needs) {
         if let Kind::Groups(g) = &self.kind {
+            if let Some(test) = &self.test { test.include(needs); }
             g.include(needs);
         } else if let Kind::Best(choice) = &self.kind {
             choice.include(needs);
@@ -238,6 +247,8 @@ impl Spec {
             Kind::Nth(index) => State::Nth(*index, None),
             Kind::Groups(g) => State::Groups(Box::new(g.start())),
             Kind::Best(c) => State::Best(Box::new(winner::Winner::new(c.clone()))),
+            Kind::Ends => State::Rows(Vec::with_capacity(2)),
+            Kind::Column => State::Rows(Vec::new()),
         };
         Progress { state, map_error: None }
     }
@@ -247,6 +258,12 @@ impl Spec {
         let state = &mut progress.state;
         match state {
             State::Failed(_) if !self.eager_map => return,
+            State::Rows(items) if matches!(self.kind, Kind::Column) => {
+                if let Err(error) = ordered::project(items, self.map_column(item)) {
+                    progress.map_error = Some(Box::new(error.into()));
+                }
+                return;
+            }
             State::Best(winner) => {
                 if let Err(e) = winner.push(item) {
                     progress.map_error = Some(Box::new(e.into()));
@@ -302,6 +319,10 @@ impl Spec {
                 *slot = Some(value);
                 return;
             }
+            State::Rows(items) => {
+                ordered::remember(items, value);
+                return;
+            }
             State::Add(sum) => sum.add(&value),
             State::Total(total) => match &self.kind {
                 Kind::Maximum => {
@@ -354,7 +375,7 @@ impl Plan {
             spec.include(&mut fields);
         }
         let selection = match &spec.kind {
-            Kind::Groups(g) => g.selection().map(Box::new),
+            Kind::Groups(g) if spec.test.is_none() => g.selection().map(Box::new),
             Kind::Add if spec.eager_map => spec.filtered_sum_selection().map(Box::new),
             _ => None,
         };
@@ -379,6 +400,21 @@ impl Plan {
     pub(crate) fn read_slurp<R: std::io::Read + Drop>(
         &mut self, input: &mut crate::json::Stream<R>,
     ) -> Result<(), cli::Failure> {
+        if matches!(self.spec.kind, Kind::Best(_) | Kind::Ends | Kind::Column)
+            || (self.spec.test.is_some() && matches!(self.spec.kind, Kind::Groups(_)))
+        {
+            let mut progress = self.spec.start();
+            let (_, outcome) = self.scan(input, false, &mut |row| {
+                self.spec.push(&mut progress, row);
+                match progress.map_error.take() {
+                    Some(e) => Err(*e),
+                    None => Ok(()),
+                }
+            })?;
+            progress.map_error = outcome.err().map(Box::new);
+            self.progress = Some(progress);
+            return Ok(());
+        }
         self.begin();
         if self.sums_array_lengths() {
             let mut length = ArrayLength(None);
@@ -806,6 +842,9 @@ pub(crate) fn identity_count(expr: &Expr) -> Option<Plan> {
 pub(crate) fn pipeline<'a>(
     expr: &'a Expr, vars: &cli::Bindings, slurp: bool,
 ) -> Option<(Vec<Value>, Plan, Option<&'a Expr>)> {
+    if slurp && let Some((plan, tail)) = ordered::filtered(expr, vars) {
+        return Some((Vec::new(), plan, tail));
+    }
     if slurp && let (left, Some(right)) = view::split(expr)
         && let (map, Some(tail)) = view::split(right)
         && let Some(mut grouping) = groups::compile(left, map, vars)

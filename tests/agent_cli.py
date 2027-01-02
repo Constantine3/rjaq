@@ -26,6 +26,40 @@ def run(program, args, data=b"", *, cwd=None):
 
 
 class AgentCLI(unittest.TestCase):
+    def test_log_export_queries(self):
+        with mock.patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / "scripts"), *sys.path]):
+            from log_queries import HIGH, QUERIES, check_budget, write_export
+
+        cases = (*QUERIES, HIGH)
+        self.assertEqual(len({name for name, *_ in cases}), 21)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "export"
+            write_export(path, 400)
+            data = path.read_bytes()
+        self.assertEqual(len(data), 400_000)
+        fingerprints = hashlib.sha256()
+        for name, flags, query in cases:
+            with self.subTest(name=name):
+                argv = [flags, query]
+                extra = ["--max-group-bytes", "524288", "--group-stats"] if name == HIGH[0] else []
+                actual = run(self.program, [*extra, *argv], data)
+                self.assertEqual(actual.returncode, 0, actual.stderr)
+                fingerprints.update(hashlib.sha256(actual.stdout).hexdigest().encode())
+                if extra:
+                    stats = json.loads(actual.stderr)
+                    output = dict(bytes=len(actual.stdout), lines=actual.stdout.count(b"\n"))
+                    check_budget(stats, 400, 524288, output)
+                    for changed in (dict(peak_bytes=524289), dict(materialized=0), dict(spill_bytes=True)):
+                        with self.assertRaises(ValueError):
+                            check_budget({**stats, **changed}, 400, 524288, output)
+                else:
+                    self.assertFalse(actual.stderr)
+                if self.jq:
+                    ref = run(self.jq, argv, data)
+                    self.assertEqual((ref.returncode, ref.stdout, ref.stderr), (0, actual.stdout, b""))
+        # Ordered digests from the pinned jq run also cover offline CI without a reference binary.
+        self.assertEqual(fingerprints.hexdigest(), "eb30556e7a96cbb854f96b1926617a1d317af9dcf732f52e7af7cf1982320a9d")
+
     def test_trimstr(self):
         # jq 1.8.2 tests/jq.test and additional overlap and generator cases.
         for query, data, want in [
