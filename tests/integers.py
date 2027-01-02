@@ -129,14 +129,15 @@ def check_division(program):
         literals.extend(run(["-cn", f"[{code}]"]))
     for (a, b), x, y in zip(values, inputs, literals, strict=True):
         expected = expected_ratio(a, b)
-        if any(type(v) is not float or v.hex() != expected.hex() for v in (x, y)):
+        if any(type(v) not in (int, float) or float(v).hex() != expected.hex() for v in (x, y)):
             raise AssertionError(f"{a} / {b}: expected {expected}, input {x}, literal {y}")
 
-    # Mixed arithmetic and division by zero still use binary64 operands.
-    code = "[. / 0, (-.) / 0, 0 / 0, . / 10.0, 10.0 / ., . % 7]"
-    pos, neg, nan, mixed, tiny, rem = run(["-c", code], str(10**309))
-    if ((pos, neg, mixed, tiny, rem) != (math.inf, -math.inf, math.inf, 0.0, 10**309 % 7)
-            or not math.isnan(nan)):
+    # Even a numerator outside binary64 range must raise a catchable error.
+    code = "[((., -., 0) | try (. / 0) catch .), . / 10.0, 10.0 / ., . % 7]"
+    pos, neg, zero, mixed, tiny, rem = run(["-c", code], str(10**309))
+    if ((mixed, tiny, rem) != (math.inf, 0.0, 10**309 % 7)
+            or not all(msg.endswith("cannot be divided because the divisor is zero")
+                       for msg in (pos, neg, zero))):
         raise AssertionError("division controls changed")
     print(f"{program} passed {len(values)} integer ratios as inputs and filter literals")
 

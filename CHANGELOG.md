@@ -8,6 +8,11 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking fix**. Dividing a number by zero, including `0/0`, raises a
+  catchable error. An uncaught `1/0` exits 5. Use `try (1 / .) catch null`
+  for a placeholder or `(1 / .)?` to skip invalid divisors. Exact small
+  integer quotients print without a trailing `.0`.
+
 - **Breaking fix**. Assigning beyond an array's end fills the intervening
   slots with `null`. For example, `[0] | .[2] = 2` returns `[0,null,2]`.
   Guard writes with `select(length > $i)` for nonnegative indices if the

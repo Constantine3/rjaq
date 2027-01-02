@@ -119,7 +119,7 @@ class Compatibility(CLI):
         self.check(["-c", "."], "01 truefalse", [1, True, False])
         self.check(["-c", "."], "1e400 0.10 1.234567890123456789 -0.00",
                    "1e400\n0.10\n1.234567890123456789\n-0.00\n")
-        self.check(["-nc", "1 / 0, 1e308 * 10, 0 / 0"], "", "Infinity\nInfinity\nNaN\n")
+        self.check(["-nc", "1e308 * 10"], "", "Infinity\n")
         self.check(["-nc", "9223372036854775807 + 1"], "", [2**63])
         self.check(["-nc", "1.2300 | -., .+0"], "", "-1.2300\n1.23\n")
 
@@ -394,7 +394,7 @@ class RjaqOnly(CLI):
         self.check(["-c", "."], "1 2 [", [1, 2], 5)
 
     def test_eval_errors(self):
-        for expr in ("0 % 0", '1 + "2"', ".[]"):
+        for expr in ("1 / 0", "0 / 0", "1 / -0.0", "0 % 0", '1 + "2"', ".[]"):
             self.check(["-nc", expr], "", [], 5)
 
 

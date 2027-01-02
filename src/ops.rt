@@ -367,7 +367,25 @@ pub fn binary(op: Op, a: &Value, b: &Value) -> Result<Value, String> {
             crate::json::stringify(b)
         ));
     };
-    // The filter language accepts IEEE NaN, for example from 0.0 / 0.0.
+    if matches!(op, Op::Div) && y == 0.0 {
+        // Keep the source spelling of decimal operands in caught errors.
+        // These values are numeric, so the preview is always ASCII.
+        let preview = |v: &Value| {
+            let mut shown = match v {
+                Value::Float(n) if n.is_nan() => "null".to_string(),
+                Value::Float(n) if *n == f64::INFINITY => "1.7976931348623157e+308".to_string(),
+                Value::Float(n) if *n == f64::NEG_INFINITY => "-1.7976931348623157e+308".to_string(),
+                _ => crate::json::stringify(v),
+            };
+            if shown.len() >= 30 {
+                shown.truncate(26);
+                shown.push_str("...");
+            }
+            shown
+        };
+        return Err(format!("number ({}) and number ({}) cannot be divided because the divisor is zero",
+                           preview(a), preview(b)));
+    }
     let (x, y) = (MaybeNan::<f64>::new(x), MaybeNan::<f64>::new(y));
     let n = match op {
         Op::Add => x + y,
@@ -378,7 +396,14 @@ pub fn binary(op: Op, a: &Value, b: &Value) -> Result<Value, String> {
         Op::Rem => x % y,
         _ => return Err("expected an arithmetic operator".to_string()),
     };
-    Ok(Value::Float(f64::from_bits(n.to_bits())))
+    let n = f64::from_bits(n.to_bits());
+    // jq emits exact small quotients as integers. Keep the sign on -0.
+    if matches!(op, Op::Div) && n.abs() < 9007199254740992.0 && n.fract() == 0.0
+        && n.to_bits() != (-0.0f64).to_bits()
+    {
+        return Ok(Value::Int(n.cast()));
+    }
+    Ok(Value::Float(n))
 }
 
 ghost { from Rattle.core.specs.Text.Str.Pattern use StripsAll, EndIs };

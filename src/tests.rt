@@ -2306,6 +2306,17 @@ fn delpaths_keeps_order_and_shared_values() {
 
 #[test]
 #[unconfined]
+fn zero_divisors_raise_catchable_errors() {
+    check("try (1 / 0) catch .", "null",
+          &[r#""number (1) and number (0) cannot be divided because the divisor is zero""#]);
+    check("[.[] | (1 / .)?]", "[1,0,-1]", &["[1,-1]"]);
+    check("try (0 / 0.0) catch 42", "null", &["42"]);
+    check("try (1 / -0.0) catch 42", "null", &["42"]);
+    check(r#""a,b" / ",""#, "null", &[r#"["a","b"]"#]);
+}
+
+#[test]
+#[unconfined]
 fn writes_extend_arrays_without_shifting_existing_items() {
     check(".[5] = 9", "[1,2]", &["[1,2,null,null,null,9]"]);
     check(".a[2].c = 9", "{}", &[r#"{"a":[null,null,{"c":9}]}"#]);
