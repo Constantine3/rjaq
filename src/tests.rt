@@ -837,6 +837,24 @@ fn halting_bypasses_catch() {
 
 #[test]
 #[unconfined]
+fn bindings_preserve_positions_without_matching_values_by_content() {
+    check("(. as $x | $x) |= 9", "1", &["9"]);
+    check("(. as $x | $x.a) |= 9", r#"{"a":1}"#, &[r#"{"a":9}"#]);
+    check("path(. as $x | [] | $x | .[0])", "[1,2]", &["[0]"]);
+    check("try path({a:42} as $x | $x) catch .", r#"{"a":42}"#,
+          &[r#""Invalid path expression with result {\"a\":42}""#]);
+    check("try path(. as $x | (.a | map(.)) | $x) catch .", r#"{"a":[1]}"#,
+          &[r#""Invalid path expression with result {\"a\":[1]}""#]);
+    check("try path(.[] + 1) catch .", "[1,2]",
+          &[r#""Invalid path expression with result 2""#]);
+    check("try (map(.)[] = 42) catch .", "[0,1]",
+          &[r#""Invalid path expression near attempt to iterate through [0,1]""#]);
+    check("[path([] | empty)]", "0", &["[]"]);
+    check("def reverse: .a; reverse |= 42", r#"{"a":1}"#, &[r#"{"a":42}"#]);
+}
+
+#[test]
+#[unconfined]
 fn paths_preserve_label_scope() {
     check("(label $k | .[0,1], break $k, .[2]) |= empty", "[1,2,3]", &["[3]"]);
     check("(try .a) |= error", "4", &["4"]);

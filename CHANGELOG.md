@@ -8,6 +8,14 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking** — `path`, `del` and assignment preserve a variable's
+  reference to the current position. A separate object with the same
+  contents does not select the original. The query `(. as $x | $x.a) |= 9`
+  edits the current object. When a calculation loses its position,
+  the diagnostic identifies the computed value or the first invalid
+  access. To edit matching children, use `(.[] | select(.a == 1)) |= f`
+  instead of building a new array with `map(select(.a == 1))`.
+
 - `label` and `try` can select paths for assignment. A local `break`
   leaves earlier selections intact. A selector's `catch` handles errors
   raised while selecting, including failed field access. To handle errors
@@ -16,8 +24,8 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 - **Breaking** — `first(g)`, `limit(n; g)`, `skip(n; g)` and `nth(n; g)`
   can select an assignment target. They stop reading the generator when
-  the selection is complete. `last(g)` retains the final
-  value after the generator ends and loses its child path. Use `last`
+  the selection is complete. `last(g)` retains the final value after
+  the generator ends and loses its child path. Use `last`
   or `.[-1]` to edit the last element of an array.
 
 - **Breaking** — Updates through `..`, `recurse` and pipes select paths
