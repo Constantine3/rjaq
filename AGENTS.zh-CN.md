@@ -101,15 +101,6 @@ Issue 和拉取请求的标题、正文、评论、评审、回复及后续跟�
 当前横评文件和审阅摘要单独校验。复核清单差异后离线运行
 `python3 scripts/check-readmes.py`。
 
-## 维护论文初稿
-
-证明或实验发生变化时，在同一个 PR 中同步更新中英文[论文](paper/paper.zh-CN.md)。
-说明结论、前提、反例或数据，保留退化结果。区分模型结论、通过验证的生产规则和测量结果。
-运行 `python3 scripts/paper.py --write`，复核[证据索引](paper/claims.json)和两份正文，
-再运行 `python3 scripts/check-readmes.py --refresh paper/paper.md paper/paper.zh-CN.md`
-和 `python3 scripts/paper.py --check`。按照[构建说明](docs/semantics.zh-CN.md#维护论文初稿)
-预览 PDF。不要把 PDF 提交到 Git。
-
 ## 版本变更
 
 对照上一个稳定标签之后的变化，按[版本规则](docs/releasing.zh-CN.md#选择版本号)选版。
@@ -130,7 +121,7 @@ python3 scripts/release.py verify "$tag"
 ```
 
 只有验证通过才能发布。遵循[发布流程](docs/releasing.zh-CN.md)，
-将准备好的 `verification.zip`、`rjaq-paper.pdf` 和 `rjaq-paper.zh-CN.pdf` 附到 GitHub 发布页。从 `release.json` 的
+将准备好的 `verification.zip` 附到 GitHub 发布页。从 `release.json` 的
 `verification_sha256` 字段复制归档文件的 SHA-256，写入发布说明。
 
 ## 每次提交前必须完成的工作

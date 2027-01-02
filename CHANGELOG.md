@@ -47,11 +47,7 @@ where you can download the binaries and checksums. Dates are in UTC.
   If the jump leaves no output for a single JSON file, `-i` or `-o` can
   empty the target even when `-e` returns 4.
 
-- The [working paper](paper/paper.md) connects the AnTT proofs with
-  executable examples and reports the costs of ordered workers. Release
-  rehearsals now produce reproducible English and Chinese PDFs for download.
-  Both use a single-column preprint layout with numbered equations, figures,
-  tables and citations.
+- Release rehearsals now stage the binary, `SHA256SUMS` and `verification.zip` for publication. Update download scripts to use the archive and its `verification_sha256` digest, and remove any PDF steps.
 
 - Request up to eight workers for one regular JSON file with
   [`--threads N`](docs/guide.md#request-workers-for-one-json-file). The default and

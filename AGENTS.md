@@ -130,16 +130,6 @@ Chinese anchors under `topics` and link to the same raw data from both pages.
 Active comparison files and their review digest are checked separately. Review the
 inventory diff and run `python3 scripts/check-readmes.py` offline.
 
-## Maintain the working paper
-
-When a proof or experiment changes, update the [paper](paper/paper.md) in both languages
-in the same PR. Explain the claim, assumptions and counterexample or data, including
-regressions. Distinguish model results, verified production rules and measurements.
-Run `python3 scripts/paper.py --write`, review the [evidence index](paper/claims.json)
-and both texts, then run `python3 scripts/check-readmes.py --refresh paper/paper.md paper/paper.zh-CN.md`
-and `python3 scripts/paper.py --check`. Follow the [build instructions](docs/semantics.md#maintain-the-working-paper)
-for PDF previews. Keep PDFs out of Git.
-
 ## Version changes
 
 Apply the [version policy](docs/releasing.md#choose-the-version) to the
@@ -166,7 +156,7 @@ python3 scripts/release.py verify "$tag"
 
 Publish only after verification passes. Follow the
 [release procedure](docs/releasing.md) and attach the
-staged `verification.zip`, `rjaq-paper.pdf` and `rjaq-paper.zh-CN.pdf` to the GitHub release. Copy the archive's SHA-256
+staged `verification.zip` to the GitHub release. Copy the archive's SHA-256
 from the `verification_sha256` field of `release.json` into the release notes.
 
 ## Required before every commit

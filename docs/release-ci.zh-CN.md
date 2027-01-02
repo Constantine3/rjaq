@@ -99,9 +99,6 @@ Polars 和 qsv 的原生查询。所有工具必须通过 8 MiB 提示词的直�
 核验 `ci.json` 中的源提交、文件树、控制脚本修订及摘要。
 检查 `SHA256SUMS`、Linux 二进制、`verification.zip` 和
 `benchmarks/manifest.json`。发布说明中应保留验证归档的摘要。
-发布 CI 会独立重建 `rjaq-paper.pdf` 和 `rjaq-paper.zh-CN.pdf`。
-将两份文件的摘要与 `release.json` 中的 `papers` 和 `ci.json` 中的 `files` 对照。
-历史演练还会比对 PDF 和已发布的摘要。引入论文之前的历史标签保留原有的产物清单。
 在产物解压目录中先校验二进制，再恢复可执行权限。
 
 ```sh

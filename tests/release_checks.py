@@ -37,7 +37,6 @@ from upstream import inventory
 # Independent fixtures for sorted long names joined by LF without a trailing LF.
 # Keep the published inventory separate from the current source CLI.
 OPTIONS = dict(count=43, sha256="068fafad87b73a1287ee5d854daaba432e36cab27423dd26d78608cea374c71a")
-PAPER_HASHES = {"rjaq-paper.pdf": "c" * 64, "rjaq-paper.zh-CN.pdf": "e" * 64}
 ROW_LIMIT_OPTIONS = dict(count=44, sha256="9e596a9531ed94ec80d63f388fa1870210d1833e3396292bc7216c63db035b56")
 SOURCE_OPTIONS = dict(count=45, sha256="3bd0e13a87d20330ad0701e7875da264cd9218ba339c4ad3722587367d84229f")
 
@@ -1181,7 +1180,6 @@ class ReportChecks(unittest.TestCase):
             mock = patch.object(release, key, return_value=result)
             mock.start()
             self.addCleanup(mock.stop)
-        (self.root / "papers.json").write_bytes(release.paper_manifest("v1.2.3", "tree", PAPER_HASHES))
         self.upgrade = self.root / "upgrade.json"
         self.comparison = dict(
             schema=3, revision="abc", tree="tree",
@@ -1237,18 +1235,12 @@ class ReportChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "incomplete verification results"):
             self.verify()
 
-    def test_paper_report_matches_the_verified_revision(self):
-        report = self.root / "papers.json"
-        original = json.loads(report.read_bytes())
+    def test_verified_bundle_contains_only_registered_reports(self):
         self.verify(fresh=True)
         with zipfile.ZipFile(self.archive) as bundle:
-            self.assertEqual(bundle.read("papers.json"), report.read_bytes())
-        for change in (dict(tree="wrong"), dict(tag="v2.3.4"), dict(papers={}),
-                       dict(papers=dict.fromkeys(PAPER_HASHES, "f" * 64))):
-            report.write_text(json.dumps(dict(original, **change), sort_keys=True) + "\n")
-            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "papers.json"):
-                self.verify(fresh=True)
-            self.assertFalse(self.archive.exists())
+            self.assertTrue(set(release.REPORTS) <= set(bundle.namelist()))
+            self.assertEqual({name for name in bundle.namelist() if name.endswith(".json")},
+                             {name for name in release.REPORTS if name.endswith(".json")})
 
     def reject_text(self, name, variants):
         path = self.root / name
@@ -1989,7 +1981,7 @@ class ReportChecks(unittest.TestCase):
             self.verify(fresh=True)
             archive.write_bytes(self.archive.read_bytes())
         receipt = dict(
-            tag=tag, source=source, tree=tree, papers=PAPER_HASHES, rattle="def", compiler_sha256=self.compiler,
+            tag=tag, source=source, tree=tree, rattle="def", compiler_sha256=self.compiler,
             sha256=digest, verification_sha256=release.sha(archive), upgraded_from=previous,
             installed=release.expected_installed(tag, digest, previous, prior_digest),
         )
@@ -2010,11 +2002,9 @@ class ReportChecks(unittest.TestCase):
                 patch.object(release, "check_assets", return_value=digest), \
                 patch.object(release, "previous_release", return_value=prior), \
                 patch.object(release, "output", side_effect=replies), \
-                patch.object(release, "build_papers", return_value=PAPER_HASHES) as papers, \
                 patch("builtins.print"):
             try:
                 release.main()
-                papers.assert_called_once_with(stage, tag, receipt["tree"], check=True)
             finally:
                 self.assertEqual(path.read_bytes(), payload)
                 self.assertEqual(archive.read_bytes(), before_archive)
@@ -2024,10 +2014,6 @@ class ReportChecks(unittest.TestCase):
         # but the exact tested tree.
         stage, _, receipt = self.stage_check()
         self.run_local_check(stage, "v1.2.3", receipt)
-
-        for papers in (None, {}, {"rjaq-paper.pdf": "c" * 64}, dict.fromkeys(PAPER_HASHES, "c" * 64)):
-            with self.subTest(papers=papers), self.assertRaisesRegex(ValueError, "paper digests"):
-                self.run_local_check(stage, "v1.2.3", dict(receipt, papers=papers))
 
         # Preserve existing tag, tree, archive and staged executable checks.
         with self.assertRaisesRegex(ValueError, "tag or tree mismatch"):

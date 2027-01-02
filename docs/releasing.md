@@ -81,13 +81,11 @@ tag=v$(./bazel-bin/rjaq --version | cut -d' ' -f2)
 python3 scripts/release.py formula "$tag"
 ```
 
-Run the formula step before editing the README, comparison or paper. A version
-change retires the previous live figures and keeps the historical links. It
-also withdraws the stable latency claim in the paper and stops on local edits to generated files.
-Review the three language pairs, then run
-`python3 scripts/check-readmes.py --refresh README.md README.zh-CN.md`,
-`python3 scripts/check-readmes.py --refresh docs/stable-comparison.md docs/stable-comparison.zh-CN.md` and
-`python3 scripts/check-readmes.py --refresh paper/paper.md paper/paper.zh-CN.md`.
+Run the formula step before editing the README or comparison. A version
+change retires the previous live figures and keeps the historical links.
+The script stops on local edits to generated files. Review both language
+pairs, then run `python3 scripts/check-readmes.py --refresh README.md README.zh-CN.md`
+and `python3 scripts/check-readmes.py --refresh docs/stable-comparison.md docs/stable-comparison.zh-CN.md`.
 Leave the last measurement in Git until the next verified comparison archives it.
 
 ## Verify the clean revision
@@ -163,14 +161,6 @@ Both Homebrew paths run the formula tests and verify the installed executable.
 The build record in `out/$tag/release.json` identifies the tested tree, Rattle
 revision and checksums.
 
-The `verify` step builds both versions of the [paper](../paper/paper.md) twice.
-It seals the tag, tree and named checksums in `papers.json` inside `verification.zip`.
-The `dry-run` step rebuilds and compares the PDFs with those checksums.
-Internal links use the release tag. Each footer gives the tested tree prefix.
-Review `rjaq-paper.pdf` and `rjaq-paper.zh-CN.pdf` in `out/$tag`. The `papers` field
-records the two SHA-256 digests. Keep the [tool cache](semantics.md#maintain-the-working-paper)
-in `out/paper-tools` for offline rebuilding.
-
 ## Replay the installation checks
 
 To rerun just the installation checks, use the same clean checkout, staged
@@ -210,20 +200,19 @@ tree, staged binary, `SHA256SUMS`, formula and `verification.zip` digest, it
 verifies `upgraded_from` and the ordered `installed` stages (`direct`, `fresh`,
 `upgrade-before` and `upgrade-after`) in `out/$tag/release.json` against the
 previous release tag and formula, expected probe cases, and per-version option
-counts and digests. It rebuilds the PDFs and checks the staged bytes and `papers` digests.
-If the check passes, publish `rjaq-linux-x86_64`, its `SHA256SUMS` file,
-`verification.zip`, `rjaq-paper.pdf` and `rjaq-paper.zh-CN.pdf` from the staged directory.
+counts and digests.
+If the check passes, publish `rjaq-linux-x86_64`, its `SHA256SUMS` file
+and `verification.zip` from the staged directory.
 Copy the archive's SHA-256
 from the `verification_sha256` field of `out/$tag/release.json` into the
 release notes. Verify the published binary using the
 [direct download steps](guide.md#direct-download) and check the published
-archive against that checksum. Compare the two downloaded PDFs with the staged copies.
+archive against that checksum.
 
 ## Refresh the comparison after publication
 
 The [publication workflow](../.github/workflows/published-benchmarks.yml)
-verifies the latest stable tag, formula and five public downloads. For the PDFs it also checks `papers.json` in the downloaded archive.
-Tags predating the paper retain three downloads. It saves a
+verifies the latest stable tag, formula and three public downloads. It saves a
 read-only receipt. A scheduled maintainer on the trusted Linux x86-64 host
 also polls GitHub, so a missed event can be recovered. Keep the host online
 with 8 physical AMD EPYC cores, the previous CPU selection, authenticated
@@ -247,7 +236,7 @@ the following steps. Each takes `--state "$state"`.
    failures or mismatches stop publication. So does an increase of at least
    20% in rjaq time or peak RSS when the change also reaches 0.10 ms or
    0.50 MiB respectively. Keep all results and investigate before retrying.
-4. Run `render --reviewed SAMPLE_SHA`. Compare the README, comparison page and paper in
+4. Run `render --reviewed SAMPLE_SHA`. Compare the README and comparison page in
    both languages, the latency and workload figures, and the archived evidence.
    Run `submit --reviewed SAMPLE_SHA` with the same digest to open one PR.
 5. From a fresh checkout use `resume --tag "$tag"` after an interrupted push

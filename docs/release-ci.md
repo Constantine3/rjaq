@@ -112,10 +112,6 @@ Download the successful run's artifact within 14 days. Check the source, tree,
 controller and digests in `ci.json` against the run and `release.json`.
 Verify `SHA256SUMS`, the Linux binary, `verification.zip` and
 `benchmarks/manifest.json`. Keep the archive hash with the release notes.
-Release CI independently rebuilds `rjaq-paper.pdf` and `rjaq-paper.zh-CN.pdf`.
-Check their digests against `papers` in `release.json` and `files` in `ci.json`.
-Replays also compare the PDFs with the published digests.
-Historical tags that predate the paper retain their original artifact set.
 From the extracted artifact, verify the binary before restoring its executable bit.
 
 ```sh

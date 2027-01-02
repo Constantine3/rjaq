@@ -505,7 +505,6 @@ def check_core_timings():
         ("Same-build upgrade", ["upgrade.py"]),
         ("Pinned upstream verification", ["ci-upstream.py"]),
         ("Semantic rules and CLI replay", ["semantic_coverage.py"]),
-        ("Reproducible paper PDFs", ["paper_pdf.py"]),
     ]
     with tempfile.TemporaryDirectory(prefix="core timings ") as tmp:
         root = Path(tmp)
@@ -554,7 +553,7 @@ fi
                                  text=True, capture_output=True, timeout=10)
             expected, rows = [], []
             for name, commands in stages:
-                if not hosted and (commands[0].startswith("ci") or commands == ["paper_pdf.py"]):
+                if not hosted and commands[0].startswith("ci"):
                     continue
                 if fail == "cancel" and commands == ["ci_scale.py"]:
                     expected.extend(commands)
@@ -1128,7 +1127,7 @@ def dispatch(tests, steps):
 
 def offline_steps(work):
     def check_inputs():
-        for directory in ("src", "scripts", "docs", "Formula", ".github", "examples", "tests", "proofs", "specs", "paper"):
+        for directory in ("src", "scripts", "docs", "Formula", ".github", "examples", "tests", "proofs", "specs"):
             shutil.copytree(ROOT / directory, work / directory, ignore=shutil.ignore_patterns("__pycache__"))
         for path in [*ROOT.glob("*.md"), *ROOT.glob("*.i18n.json"), ROOT / "LICENSE", ROOT / "BUILD.bazel"]:
             shutil.copy(path, work)
@@ -1147,8 +1146,6 @@ def offline_steps(work):
             raise AssertionError("check must report candidates only")
         if log.count("Printed candidates for ") != 4 or "Verified printed" in log:
             raise AssertionError("check must report four separate printed candidate counts")
-        if "Paper evidence, tables and figures match" not in log:
-            raise AssertionError("ci.sh check skipped paper validation")
         rules = work / "scripts/semantic-rules.json"
         rules.unlink()
         check(1, "semantic-rules.json")
@@ -1235,7 +1232,7 @@ def offline_steps(work):
         "jq_compatibility_checks.py",
         "stable_checks.py", "stable_evidence_checks.py", "stable_report_checks.py",
         "latency_trials_checks.py", "benchmark_guard_checks.py", "refresh_peers_checks.py",
-        "benchmark_release_checks.py", "benchmark_snapshot_checks.py", "paper_checks.py",
+        "benchmark_release_checks.py", "benchmark_snapshot_checks.py",
         "changelog_merge_checks.py",
         "benchmark_history_checks.py", "benchmark_sections_checks.py", "doc_lengths_checks.py",
         "contract_checks.py", "semantic_coverage_checks.py", "printed_rules_checks.py",

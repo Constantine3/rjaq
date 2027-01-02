@@ -84,13 +84,9 @@ class Snapshot(unittest.TestCase):
             (Path("docs") / name).write_bytes(b"trials")
         chart = Path("docs/benchmark-latency.zh-CN.svg")
         chart.write_bytes(b"edited")
-        Path("paper/figures").mkdir(parents=True)
-        figure = Path("paper/figures/workers.zh-CN.svg")
-        files = dict.fromkeys((*snapshot.paper.PAIRS, snapshot.paper.INDEX, str(figure)), "replacement")
-        for name in files:
-            Path(name).write_bytes(b"original")
-        with patch.object(snapshot.paper, "outputs", return_value=files), \
-                patch.object(stable_report, "comparison_files", return_value=[(chart, None)]), \
+        figure = Path("docs/retired-chart.svg")
+        figure.write_bytes(b"original")
+        with patch.object(stable_report, "comparison_files", return_value=[(chart, None), (figure, None)]), \
                 patch.object(stable_report, "comparison") as render, \
                 patch.object(subprocess, "check_output", side_effect=lambda cmd:
                              b"original" if cmd[-1].endswith(".svg") else Path(cmd[-1][5:]).read_bytes()):
@@ -112,7 +108,7 @@ class Snapshot(unittest.TestCase):
             render.assert_not_called()
             snapshot.retire("v2.0.0")
             render.assert_called_once_with(None, write=True)
-            self.assertEqual(figure.read_bytes(), b"replacement")
+            self.assertEqual(figure.read_bytes(), b"original")
             self.assertFalse(manifest.exists())
 
 

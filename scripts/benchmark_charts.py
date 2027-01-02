@@ -251,13 +251,11 @@ def charts():
 
 
 if __name__ == "__main__":
-    import paper
     from stable_evidence import load_comparison
     from stable_report import comparison, figure_path
 
     data = load_comparison(Path.cwd())
     comparison(data, write=True)
-    paper.update(data, write=True)
     if data and data["channel"] == "stable":
         for suffix in ("", ".zh-CN"):
             for name in ("latency", "workloads"):

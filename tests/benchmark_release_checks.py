@@ -15,7 +15,7 @@ from zipfile import ZipFile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import benchmark_release as release
 import refresh_benchmarks as refresh
-from release_ci import ASSET, REPO, paper_manifest
+from release_ci import ASSET, REPO
 from stable_evidence import MANIFEST, sha
 
 TAG, BRANCH = "v1.2.3", "release/1.2.3"
@@ -57,12 +57,6 @@ class Offline(unittest.TestCase):
                              head_sha=REV, event="push", path=".github/workflows/release.yml",
                              status="completed", conclusion="success")
         self.payloads = {ASSET: BINARY, "SHA256SUMS": f"{DIGEST}  {ASSET}\n".encode(), "verification.zip": b"zip"}
-        self.payloads.update({name: f"%PDF-1.7\n{name}\n%%EOF".encode() for name in release.PAPERS})
-        bundle = BytesIO()
-        with ZipFile(bundle, "w") as archive:
-            hashes = {name: sha(self.payloads[name]) for name in release.PAPERS}
-            archive.writestr("papers.json", paper_manifest(TAG, REV, hashes))
-        self.payloads["verification.zip"] = bundle.getvalue()
         base = f"https://github.com/{REPO}/releases/download/{TAG}/"
         assets = [dict(name=n, state="uploaded", browser_download_url=base + n, digest="sha256:" + sha(data))
                   for n, data in self.payloads.items()]
@@ -80,12 +74,12 @@ class Offline(unittest.TestCase):
         self.assertEqual(args[-1], f"https://github.com/{REPO}/releases/download/{TAG}/{path.name}")
         path.write_bytes(self.payloads[path.name])
 
-    def test_download_matches_tag_main_and_all_five_assets(self):
+    def test_download_matches_tag_main_and_three_public_assets(self):
         data = release.public(TAG, self.state)
         self.assertEqual(data["channel"], "stable")
         self.assertEqual(data["release"]["revision"], REV)
         self.assertEqual(data["rjaq"]["sha256"], DIGEST)
-        self.assertEqual(self.command.call_count, 5)
+        self.assertEqual(self.command.call_count, 3)
         self.assertEqual((self.state / ASSET).stat().st_mode & 0o777, 0o700)
         self.git.assert_any_call("rev-parse", "--verify", f"refs/tags/{TAG}^{{commit}}")
         self.git.assert_any_call("merge-base", "--is-ancestor", REV, "HEAD")
@@ -95,26 +89,13 @@ class Offline(unittest.TestCase):
             with self.subTest(asset=name), patch.dict(self.payloads, {name: b"wrong"}), self.assertRaises(ValueError):
                 release.public(TAG, self.state)
 
-    def test_paper_assets_are_required_only_for_tags_with_a_paper(self):
+    def test_unique_archive_is_required(self):
         assets = self.latest["assets"]
         with patch.dict(self.latest, assets=assets[:-1]), self.assertRaises(ValueError):
             release.public(TAG, self.state)
         with patch.dict(self.latest, assets=assets + [assets[-1]]), self.assertRaises(ValueError):
             release.public(TAG, self.state)
-        for body in (b"plain text", self.payloads[release.PAPERS[0]]):
-            with patch.dict(self.payloads, {release.PAPERS[1]: body}), \
-                    patch.dict(assets[-1], digest="sha256:" + sha(body)), self.assertRaises(ValueError):
-                release.public(TAG, self.state)
-        # GitHub has valid digests for both swapped uploads. The rehearsal must still catch it.
-        en, zh = release.PAPERS
-        swapped = {en: self.payloads[zh], zh: self.payloads[en]}
-        with patch.dict(self.payloads, swapped), patch.dict(assets[-1], digest="sha256:" + sha(swapped[zh])), \
-                patch.dict(assets[-2], digest="sha256:" + sha(swapped[en])), \
-                self.assertRaisesRegex(ValueError, "PDFs differ from verification.zip"):
-            release.public(TAG, self.state)
-        self.git.side_effect = [REV, "", formula(), formula(), ""]
-        with patch.dict(self.latest, assets=assets[:-2]):
-            self.assertEqual(len(release.public(TAG, self.state)["release"]["assets"]), 3)
+        self.assertEqual(len(release.public(TAG, self.state)["release"]["assets"]), 3)
 
     def test_release_selection_and_formula_prior_to_download(self):
         for change in (dict(tag_name="v1.2.4"), dict(prerelease=True), dict(draft=True), dict(published_at=None)):
