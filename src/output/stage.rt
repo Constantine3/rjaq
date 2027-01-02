@@ -1,6 +1,6 @@
 //! Stage terminal JSON arrays until the last group succeeds. Only a single
 //! field or item is formatted at a time, even for nested group arrays.
-use super::{Printer, RecordError};
+use super::{preview::Preview, Printer, RecordError};
 use crate::aggregate::{disk, temporary, Budget, Failure};
 use crate::json::{self, Value};
 use crate::parser::{Expr, Lookup};
@@ -237,7 +237,7 @@ impl Stage {
 #[derive(Drop)]
 pub(crate) enum Parts {
     Array(usize),
-    Text(bool, bool),
+    Text(bool, bool, Option<Preview>),
 }
 
 impl Stage {
@@ -250,7 +250,7 @@ impl Stage {
         let color = !raw && self.printer.start_style(&mut self.bytes, 4);
         let verbatim = raw && !self.printer.ascii;
         if !verbatim { self.bytes.push(b'"'); }
-        Parts::Text(verbatim, color)
+        Parts::Text(verbatim, color, self.printer.truncate.map(Preview::new))
     }
 
     #[unconfined]
@@ -266,17 +266,15 @@ impl Stage {
                     *count = count.saturating_add(1);
                 }
             }
-            (Parts::Text(raw, _), Value::Str(s)) => {
+            (Parts::Text(raw, _, preview), Value::Str(s)) => {
                 // Keep checking later operands against the staged type.
                 if self.raw_nul { return Ok(()); }
-                if *raw {
-                    if self.printer.format == "raw0" && s.as_bytes().contains(&0) {
-                        return self.defer_nul(b);
-                    }
-                    self.bytes.extend_from_bytes(s.as_bytes());
-                } else {
-                    json::string_body(&mut self.bytes, s, self.printer.ascii);
+                if *raw && self.printer.format == "raw0" && s.as_bytes().contains(&0) {
+                    return self.defer_nul(b);
                 }
+                let text = match preview { Some(p) => p.prefix(s), None => s.as_str() };
+                if *raw { self.bytes.extend_from_bytes(text.as_bytes()); }
+                else { json::string_body(&mut self.bytes, text, self.printer.ascii); }
                 self.stage(b, false)?;
             }
             // A string can absorb raw bytes in memory, but after staging
@@ -303,7 +301,13 @@ impl Stage {
     pub(crate) fn end_parts(&mut self, b: Budget<'_>, depth: usize, parts: Parts) -> Result<(), Failure> {
         match parts {
             Parts::Array(n) => self.close(b, depth, n, false),
-            Parts::Text(raw, color) => {
+            Parts::Text(raw, color, preview) => {
+                if let Some(p) = preview && let Some(last) = p.last {
+                    let mut buf = [0u8; 4];
+                    let text = last.encode_utf8(&mut buf);
+                    if raw { self.bytes.extend_from_bytes(text.as_bytes()); }
+                    else { json::string_body(&mut self.bytes, text, self.printer.ascii); }
+                }
                 if !raw { self.bytes.push(b'"'); }
                 if color { self.bytes.extend_from_bytes(b"\x1b[0m"); }
                 if depth == 0 {

@@ -1023,6 +1023,53 @@ class AgentCLI(unittest.TestCase):
                         self.assertEqual(p.stderr, b"")
                     self.assertFalse(list(Path(directory).iterdir()))
 
+    def test_string_previews_are_applied_only_at_the_output_boundary(self):
+        args = ["--truncate-strings", "3"]
+        data = '{"long_key":["雪🍏ab","aa","éa","123","1234","…"],"foobar":"01234"}\n'.encode()
+        query = 'select(.foobar == "01234") | . + {size:(.foobar|length)}'
+        expected = {"long_key": ["雪🍏…", "aa", "éa", "123", "12…", "…"], "foobar": "01…", "size": 5}
+        for style in ([], ["-c"], ["-Sa"], ["--tab"]):
+            p = run(self.program, [*args, *style, query], data)
+            self.assertEqual((p.returncode, p.stderr), (0, b""))
+            self.assertEqual(json.loads(p.stdout), expected)
+            if "-Sa" in style:
+                self.assertTrue(p.stdout.isascii())
+        for style, ending in [("-r", b"\n"), ("-j", b""), ("--raw-output0", b"\0")]:
+            p = run(self.program, [*args, style, ".long_key[0]"], data)
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "雪🍏…".encode() + ending, b""))
+        p = run(self.program, ["--truncate-strings", "1", "-r", ".foobar"], data)
+        self.assertEqual((p.returncode, p.stdout), (0, "…\n".encode()))
+        for n, code in [(5, 5), (6, 0)]:
+            p = run(self.program, [*args, "-r", "--max-output-bytes", str(n), ".foobar"], data)
+            self.assertEqual((p.returncode, p.stdout), (code, b"" if code else "01…\n".encode()))
+        p = run(self.program, [*args, "--to", "tsv", "[.foobar,42]"], data)
+        self.assertEqual((p.returncode, p.stdout), (0, "01…\t42\n".encode()))
+        p = run(self.program, [*args, "--raw-output0", "."], b'"1234\\u0000"\n')
+        self.assertEqual((p.returncode, p.stdout), (2, b""))
+        for extra in [[], ["0"], ["-1"], ["2", "--shape"], ["2", "--run-tests"], ["1a"]]:
+            p = run(self.program, ["--truncate-strings", *extra])
+            self.assertEqual((p.returncode, p.stdout), (2, b""))
+        p = self.run_unread([*args, "--explain", ".foobar"], b"null\n")
+        self.assertEqual(json.loads(p.stdout)["truncate_strings"], 3)
+
+    def test_string_previews_across_spilled_fragments(self):
+        query = "group_by(.k) | map(map(.v) | add)"
+        records = [{"k": i, "v": "雪🍏" * 16} for _ in range(40) for i in (0, 1)]
+        records.extend([{"k": 0, "v": ""}, {"k": 1, "v": "!"}])
+        data = b"".join(json.dumps(v, ensure_ascii=False).encode() + b"\n" for v in records)
+        whole = "雪🍏" * 640
+        expected = [whole, whole[:-1] + "…"]
+        args = ["--truncate-strings", str(len(whole)), "-cs"]
+        for style in ([], ["-a"], ["-r"], ["--raw-output0"]):
+            expr = query + (" | .[]" if style else "")
+            ref = run(self.program, [*args, *style, expr], data)
+            self.assertEqual((ref.returncode, ref.stderr), (0, b""))
+            if not style:
+                self.assertEqual(json.loads(ref.stdout), expected)
+            for budget in ("2048", "1048576"):
+                p = run(self.program, [*args, *style, "--max-group-bytes", budget, expr], data)
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, ref.stdout, b""))
+
     def test_capabilities(self):
         names = OPTIONS
         p = self.run_unread(["--capabilities"], b'{"private":')
@@ -1049,7 +1096,7 @@ class AgentCLI(unittest.TestCase):
             "--from-file": ["query.jq"], "--indent": ["2"], "--library-path": ["."],
             "--max-group-bytes": ["4096"], "--max-groups": ["2"], "--output": ["out.json"],
             "--rawfile": ["x", "raw"], "--slurpfile": ["x", "rows"], "--spill-dir": ["."],
-            "--max-output-bytes": ["12"], "--max-row-bytes": ["5"], "--to": ["json"],
+            "--truncate-strings": ["4"], "--max-output-bytes": ["12"], "--max-row-bytes": ["5"], "--to": ["json"],
         }
         version = run(self.program, ["--version"]).stdout
         for short, long in flags:

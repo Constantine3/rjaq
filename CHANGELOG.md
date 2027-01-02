@@ -8,6 +8,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- Use `--truncate-strings N` for previews. An ellipsis replaces the last
+  displayed character of a longer string. Object keys and the values used
+  to evaluate a filter stay intact. Omit this flag when exporting full data.
+
 - Limit query output with `--max-output-bytes N`. The development build stops
   before an incomplete result, reports the limit and exits 5. The limit
   includes delimiters and applies across input files and spilled groups.

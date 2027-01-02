@@ -163,6 +163,15 @@ that destination unchanged. Earlier successful `-i` files stay updated.
 The cap applies to query results, including `--shape`, and allows a large
 input or intermediate value. Help, plans and diagnostics are separate.
 
+### Preview long strings
+
+Use `rjaq -c --truncate-strings 120 '{id,message}' log.jsonl` in the
+development build. Each string value displays at most 120 Unicode code
+points including a final `…` when shortened. Keys, binary values and
+filter evaluation are unchanged. The positive limit applies before escaping
+and `--max-output-bytes`. Omit it for complete exports and `--shape`, which
+needs exact field paths. With `-i` the shortened values replace the originals.
+
 ### Preserve string identifiers in delimited data
 
 An unquoted field can become a number, a boolean or, for an empty field,

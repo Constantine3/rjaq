@@ -259,6 +259,9 @@ impl InputFile<'_> {
             ("max_group_bytes".to_string(), opts.max_group_bytes.map_or(Value::Null, builtins::size)),
             ("spill_allowed".to_string(), Value::Bool(opts.max_group_bytes.is_some() && !opts.no_spill)),
         ];
+        if let Some(limit) = opts.truncate_strings {
+            fields.push(("truncate_strings".to_string(), builtins::size(limit)));
+        }
         if let Some(limit) = opts.max_output_bytes {
             fields.push(("max_output_bytes".to_string(), builtins::size(limit)));
         }
