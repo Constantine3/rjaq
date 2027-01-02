@@ -480,6 +480,19 @@ class AgentCLI(unittest.TestCase):
                         self.assertEqual(set(dest.parent.iterdir()), {dest})
                         dest.unlink()
 
+    def test_opposite_booleans_have_the_same_containment_type(self):
+        for query, data in (("contains(false)", b"true\n"), ("inside(true)", b"false\n")):
+            with self.subTest(query=query):
+                result = run(self.program, ["-c", query], data)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"false\n", b""))
+                if self.jq:
+                    # jq 1.8.2 compares its internal true and false tags.
+                    ref = run(self.jq, ["-c", query], data)
+                    self.assertEqual((ref.returncode, ref.stdout, ref.stderr), (
+                        5, b"", b"jq: error (at <stdin>:1): boolean (true) and boolean (false) "
+                        b"cannot have their containment checked\n",
+                    ))
+
     def test_base64_padding_cannot_hide_another_payload(self):
         for query in ("@base64d", 'format("base64d")'):
             for encoded, old in [("YQ==YmM=", b"a\n"), ("=YWJj", b"\n"), ("YW=Jj", b"a\n")]:
@@ -525,6 +538,25 @@ class AgentCLI(unittest.TestCase):
                     ref = run(self.jq, args, wire)
                     self.assertEqual((p.returncode, p.stdout, p.stderr),
                                      (ref.returncode, ref.stdout, ref.stderr))
+
+    def test_numeric_strings_do_not_expand_exponents_or_emit_invalid_json(self):
+        def bounded():
+            resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+            resource.setrlimit(resource.RLIMIT_AS, (320 << 20, 320 << 20))
+
+        numbers = ["+.5", "+5.43", "007.00", "-0", "1.", "1e-999999999", "1e999999999",
+                   "1e1000000000", "-1e-999999999999999999999999", "-00.00E+07", "+nan"]
+        data = (json.dumps(numbers) + "\n").encode()
+        want = (b'[0.5,5.43,7.00,-0,1,1E-999999999,1E+999999999,1.7976931348623157e+308,'
+                b'-0E-1147483646,-0E+5,null]\n')
+        for query in ("map(tonumber)", "[.[] | tonumber]"):
+            for program in filter(None, (self.program, self.jq)):
+                with self.subTest(query=query, program=program):
+                    p = subprocess.run([program, "-c", query], input=data, capture_output=True,
+                                       timeout=5, preexec_fn=bounded)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, want, b""))
+                    decoded = json.loads(p.stdout, parse_float=str, parse_int=str, parse_constant=invalid_constant)
+                    self.assertEqual(len(decoded), len(numbers))
 
     def test_delimited_identifier_types(self):
         row = b'["-042","042","true",""]\n'

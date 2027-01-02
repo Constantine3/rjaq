@@ -371,6 +371,22 @@ fn halt_checks_the_signed_exit_code_before_truncating() {
 
 #[test]
 #[unconfined]
+fn text_predicates_and_case_report_the_jq_operation() {
+    for (filter, text) in [
+        (r#"startswith("a")"#, "startswith() requires string inputs"),
+        (r#"ltrimstr("a")"#, "startswith() requires string inputs"),
+        (r#"endswith("a")"#, "endswith() requires string inputs"),
+        (r#"rtrimstr("a")"#, "endswith() requires string inputs"),
+        ("explode", "explode input must be a string"),
+        ("ascii_downcase", "explode input must be a string"),
+        ("ascii_upcase", "explode input must be a string"),
+    ] {
+        check(&format!("try {filter} catch ."), "[]", &[&format!("\"{text}\"")]);
+    }
+}
+
+#[test]
+#[unconfined]
 fn trimstr_strips_each_end_once_per_argument() {
     check(r#"[trimstr("aa","a","")]"#, r#""aaaaaa""#, &[r#"["aa","aaaa","aaaaaa"]"#]);
     check(r#"trimstr("aba")"#, r#""ababa""#, &[r#""ba""#]);
@@ -1025,6 +1041,19 @@ fn bessel_rounds_to_the_smallest_subnormal() {
 
 #[test]
 #[unconfined]
+fn non_numeric_operands_explain_the_failed_operation() {
+    check("[try -. catch .,try abs catch .,try length catch .]", "false",
+        &[r#"["boolean (false) cannot be negated","boolean (false) cannot be negated","boolean (false) has no length"]"#]);
+    check("try (. - 1) catch .", r#""x""#,
+        &[r#""string (\"x\") and number (1) cannot be subtracted""#]);
+    check("try ({} * .) catch .", "[]",
+        &[r#""object ({}) and array ([]) cannot be multiplied""#]);
+    check("try (2 % .) catch .", "null",
+        &[r#""number (2) and null (null) cannot be divided (remainder)""#]);
+}
+
+#[test]
+#[unconfined]
 fn integer_arithmetic_promotes_and_returns_to_machine_values() {
     check(
         "[. + 1, . * 2, . % -1, -., . - 1]",
@@ -1627,6 +1656,38 @@ fn array_difference_preserves_left_values() {
 
 #[test]
 #[unconfined]
+fn containment_checks_only_outer_types() {
+    check(
+        r#"[.[] as $x | .[] as $y | $x | contains($y)]"#,
+        "[true,false]", &["[true,false,false,true]"],
+    );
+    check(
+        r#"[contains([2]), contains(["2"]), contains([{"n":2}]), inside(["2",{"n":"2"}])]"#,
+        r#"["2",{"n":"2"}]"#, &["[false,true,false,true]"],
+    );
+    check(
+        "try inside([]) catch .", "null",
+        &[r#""array ([]) and null (null) cannot have their containment checked""#],
+    );
+}
+
+#[test]
+#[unconfined]
+fn searches_fall_back_to_lookup_outside_sequence_pairs() {
+    check(
+        r#"[indices("x"),index("x"),rindex("x"),indices("y"),index("z"),rindex("z")]"#,
+        r#"{"x":[4,5,6],"y":42}"#,
+        &["[[4,5,6],4,6,42,null,null]"],
+    );
+    check(
+        r#"[indices({start:1,end:3}),_strindices("é"),(builtins|index("_strindices/1"))]"#,
+        r#""𐐀ééé""#, &[r#"["éé",[1,2,3],null]"#],
+    );
+    check("try indices(0) catch .", r#""hi""#, &[r#""Cannot index string with number (0)""#]);
+}
+
+#[test]
+#[unconfined]
 fn first_and_last_overlapping_matches() {
     check(
         "[index([1,1]), rindex([1,1]), index([]), rindex([1,1,1,1]), index(1), rindex(1)]",
@@ -2005,7 +2066,7 @@ fn conditional_updates_yield_before_later_errors() {
 #[unconfined]
 fn transpose_checks_all_lengths_before_the_first_column() {
     check("[0.0,-0.0,nan] | transpose", "null", &["[]"]);
-    check("try transpose catch .", "[0.75,false]", &[r#""false has no length""#]);
+    check("try transpose catch .", "[0.75,false]", &[r#""boolean (false) has no length""#]);
     check(
         "try transpose catch .",
         "[9223372036854775808]",
@@ -2230,7 +2291,8 @@ fn substitution_folds_all_patterns_and_stops_at_the_first_result() {
 fn round_trip_decimal_text_without_float_conversion() {
     let data = "[1.000000000000000001,1.000000000000000002,-0.00E+07,9223372036854775809]";
     check("tostring|fromjson", data, &[data]);
-    check("map(tostring|tonumber)", data, &[data]);
+    check("map(tostring|tonumber)", data,
+          &["[1.000000000000000001,1.000000000000000002,-0E+5,9223372036854775809]"]);
     check("tojson|fromjson", data, &[data]);
 }
 
@@ -2474,7 +2536,26 @@ fn walk_visits_the_edited_children() {
 
 #[test]
 #[unconfined]
+fn flatten_iterates_the_root_and_decrements_only_for_nested_arrays() {
+    check("[flatten,flatten(0),flatten(1)]", r#"{"b":[[1],2],"a":[]}"#,
+        &["[[1,2],[[[1],2],[]],[[1],2]]"]);
+    check("[flatten,flatten(1),flatten(2)]", "[[],[[]]]", &["[[],[[]],[]]"]);
+    check("[flatten(0.5),flatten(1),flatten(1.25)]", "[[1],[[2]]]",
+        &["[[1,2],[1,[2]],[1,2]]"]);
+    check("try flatten(-1) catch .", "null", &[r#""flatten depth must not be negative""#]);
+    check("try flatten(0) catch .", "null", &[r#""Cannot iterate over null (null)""#]);
+    check("flatten", "[1,[2,[],[3],4],5,[6]]", &["[1,2,3,4,5,6]"]);
+}
+
+#[test]
+#[unconfined]
 fn bsearch_keeps_integer_precision() {
+    check("[bsearch(-1),bsearch(0),bsearch(1),bsearch(2)]",
+        "[0,1,1,1,1,1]", &["[-1,0,3,-7]"]);
+    check("[bsearch(1),bsearch(2),bsearch(7)]",
+        "[1,1,1,3,3,5,5,5,5,5]", &["[2,-4,-11]"]);
+    check("bsearch(1)", "[]", &["-1"]);
+    check("try bsearch(0) catch .", "true", &[r#""boolean (true) cannot be searched from""#]);
     check(
         "sort | [bsearch(9007199254740993),index(9007199254740993)]",
         "[9007199254740993,9007199254740992.0,9007199254740992]", &["[2,2]"],
@@ -2859,12 +2940,17 @@ fn numeric_aggregates_keep_lexemes_and_respect_local_converters() {
     check(
         "map(tonumber) | map(tostring)",
         r#"["-001.25e+02","0012","-000","18446744073709551617"]"#,
-        &[r#"["-001.25e+02","12","0","18446744073709551617"]"#],
+        &[r#"["-125","12","-0","18446744073709551617"]"#],
     );
     check(
         "map(tojson)",
         "[-9223372036854775808,9223372036854775807,9223372036854775808]",
         &[r#"["-9223372036854775808","9223372036854775807","9223372036854775808"]"#],
+    );
+    check(
+        "map(tonumber|abs|tostring)",
+        r#"["-0","-0.00e10","-1e-500","-1e1000","-001.010"]"#,
+        &[r#"["-0","-0E+8","1E-500","1E+1000","1.010"]"#],
     );
     check("def tonumber: .,.+1; map(tonumber)", "[1,3]", &["[1,2,3,4]"]);
     check("def convert(toboolean): map(toboolean); convert(not)", "[true,false]", &["[false,true]"]);

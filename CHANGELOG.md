@@ -8,6 +8,42 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- Catch jq's original string errors for `startswith`, `endswith`,
+  `ltrimstr`, `rtrimstr`, `explode` and ASCII case conversion. Use
+  `strings` to skip other values instead of matching old messages.
+
+- **Breaking** — `contains` and `inside` now report a type error when
+  the two outer types differ. To treat mixed log fields as nonmatches,
+  use `try contains("timeout") catch false`. Nested mismatches and
+  opposite booleans still return `false`. See the
+  [upstream boolean correction](docs/compatibility.md#upstream-bugs).
+
+- Use jq lookup semantics for `indices`, `index` and `rindex` outside
+  arrays and string pairs. For example `indices("ids")` on an object
+  now returns its `ids` value. Use `arrays` or `strings` before a search
+  to ignore other input types. Accept jq's private `_strindices` helper
+  without listing it in `builtins`.
+
+- **Breaking** — `flatten` iterates array elements or object values and
+  returns an empty array for an empty result. Negative depths now raise
+  an error. Use `flatten` for full traversal, a nonnegative integer for
+  bounded depth, and `[.] | flatten` to accept a scalar as a single item.
+
+- **Breaking** — errors from unary minus, subtraction, multiplication,
+  remainder and invalid inputs to `abs` and `length` now carry jq's type
+  descriptions. Match the input type or use `try` instead of parsing
+  diagnostic text.
+
+- **Breaking** — `bsearch` now stops at jq's first matching midpoint
+  in a sorted array and reports a jq error on other inputs. Use `index`
+  or `rindex` to explicitly select the first or last equal entry.
+
+- **Breaking** — `tonumber` accepts jq decimal strings such as `.89`,
+  `1.` and `+5.43`, preserves negative zero and emits valid JSON numbers.
+  `abs` recognizes tiny negative decimals even when binary64 underflows.
+  Exponents and redundant integer padding may change spelling. Keep the
+  source string alongside the number if the exact input text matters.
+
 - **Breaking** — `tonumber`, `toboolean`, `utf8bytelength` and the trim
   filters report jq diagnostics. Use `try … catch …` or `?` to handle bad
   fields without matching the old error strings.

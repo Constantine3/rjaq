@@ -131,11 +131,15 @@ fn unary(name: &str, input: &Value) -> ResultValue {
                 Int(i) if *i == i64::MIN => Ok(Big(i.unsigned_abs().to_string())),
                 Int(i) => Ok(Int(i.abs())),
                 Big(n) => Ok(Big(n.trim_start_matches('-').to_string())),
-                Decimal(n) if number(input)? < 0.0 => {
+                // A nonzero decimal can underflow when cast to binary64.
+                // jq preserves the sign of literal negative zero in abs.
+                Decimal(n) if n.starts_with('-') && n.bytes()
+                    .take_while(|b| !matches!(b, b'e' | b'E'))
+                    .any(|b| matches!(b, b'1'..=b'9')) => {
                     Ok(Decimal(n.trim_start_matches('-').to_string()))
                 }
                 Float(f) if *f < 0.0 => Ok(Float(-f)),
-                Bool(_) | Null => Err(type_error(input, "number")),
+                Bool(_) | Null => ops::negate(input),
                 _ => Ok(input.clone()),
             }
         }

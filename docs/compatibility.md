@@ -54,6 +54,16 @@ Keep every mismatch visible in strict mode. Neither a suspected nor a confirmed
 bug counts as a match or licenses a broader exception. Never rewrite a recording,
 add an exemption or weaken a proof to make the comparison pass.
 
+On input `true`, jq 1.8.2 with `-c 'contains(false)'` reports incompatible
+boolean operands on stderr, emits nothing and exits 5. The
+[corrected type check](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/src/builtin.c#L454-L462)
+and [upstream test](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/tests/jq.test#L1891-L1893)
+treat both flags as booleans. rjaq prints `false` and exits 0 with empty
+stderr, also for `false | inside(true)`. The
+[CLI comparison](../tests/agent_cli.py) checks both behaviors. A script
+should test the result directly. Errors still identify different outer
+types, such as a number and a string.
+
 On `"YQ==YmM="`, `jq -r '@base64d'` in 1.8.2 prints only `a` and
 succeeds. rjaq follows [the upstream correction](https://github.com/jqlang/jq/pull/3730)
 and reports a malformed payload with status 5. Decode each field separately.
